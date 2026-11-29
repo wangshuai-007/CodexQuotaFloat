@@ -47,9 +47,9 @@ public sealed partial class AccountPeekWindow : Window
             FontSize = 11, Foreground = Resource("Muted"), Margin = new Thickness(0, 3, 0, 9) });
         if (account is not null)
             AccountMetrics(account, error is not null);
-        var warning = error ?? account?.Error ?? (account?.IsExpired(DateTimeOffset.Now) == true ? "窗口到期 · 待刷新" : null);
+        var warning = error ?? account?.CacheNotice ?? account?.Error ?? (account?.IsExpired(DateTimeOffset.Now) == true ? "窗口到期 · 待刷新" : null);
         body.Children.Add(new TextBlock { Text = warning ?? (loading ? "正在读取额度…" : "上下移动 / 滚轮切换 · 点击浮窗查看全部"),
-            FontSize = 11, Foreground = Resource(warning is null || error is null &&
+            FontSize = 11, Foreground = Resource(error is null && account?.CachedAt is not null ? "Cycle" : warning is null || error is null &&
                 warning.StartsWith("服务返回其他周期额度", StringComparison.Ordinal) ? "Muted" : "Danger"),
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
     }

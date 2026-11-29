@@ -81,7 +81,7 @@ public sealed class CpaQuotaSource(HttpClient client, string managementUrl, stri
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            return new(id, name, plan, null, null, null, null, "请求超时 · 可手动刷新");
+            return new AccountQuota(id, name, plan, null, null, null, null, "请求超时 · 可手动刷新") { TimedOut = true };
         }
         catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {

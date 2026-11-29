@@ -27,7 +27,8 @@ public static class WaterColumns
     public static double? MonthlyRemaining(AccountQuota account, DateTimeOffset now)
     {
         var windows = account.AdditionalWindows.Where(window => window.IsMonthly).ToArray();
-        return account.Error is null && windows.Length == 1 && !(windows[0].Reset <= now) &&
+        return account.Error is null && windows.Length == 1 &&
+            QuotaRetention.WindowUsable(account, windows[0].Reset, now, windows[0].Seconds) &&
             windows[0].Remaining is { } remaining && double.IsFinite(remaining) ? QuotaMath.Clamp(remaining) : null;
     }
 
@@ -36,7 +37,8 @@ public static class WaterColumns
         var valid = accounts.Where(account => MonthlyRemaining(account, now) is not null).ToArray();
         var values = valid.Select(account => MonthlyRemaining(account, now)!.Value).ToArray();
         return new("m", "月剩余", values.Length == 0 ? null : values.Average(), valid.Length,
-            valid.SelectMany(account => account.AdditionalWindows).Where(window => window.IsMonthly).Select(window => window.Reset).Min());
+            valid.Where(account => account.CachedAt is null).SelectMany(account => account.AdditionalWindows)
+                .Where(window => window.IsMonthly).Select(window => window.Reset).Min());
     }
 
     private static WaterColumn Standard(IReadOnlyList<AccountQuota> accounts, DateTimeOffset now, bool weekly)
@@ -45,6 +47,6 @@ public static class WaterColumns
         var valid = accounts.Where(account => QuotaMath.WindowWaterLevel([account], now, mode) is not null).ToArray();
         return new(weekly ? "7d" : "5h", weekly ? "7天剩余" : "5h 剩余",
             QuotaMath.WindowWaterLevel(valid, now, mode), valid.Length,
-            valid.Select(account => weekly ? account.WeeklyReset : account.FiveHourReset).Min());
+            valid.Where(account => account.CachedAt is null).Select(account => weekly ? account.WeeklyReset : account.FiveHourReset).Min());
     }
 }

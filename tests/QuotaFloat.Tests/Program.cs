@@ -137,6 +137,7 @@ Check("允许本机管理地址", CpaQuotaSource.ValidateUrl("http://127.0.0.1:8
 Check("允许远端HTTPS", CpaQuotaSource.ValidateUrl("https://example.com/v8/management").Scheme == "https");
 passed += await CpaFailureTests.RunAsync();
 passed += await CpaFastTests.RunAsync();
+passed += await QuotaRetentionTests.RunAsync();
 passed += ViewportTests.Run();
 passed += WaterDisplayTests.Run();
 passed += SessionHookTests.Run();

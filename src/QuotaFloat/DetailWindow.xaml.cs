@@ -43,6 +43,7 @@ public partial class DetailWindow : Window
         Notice.Text = error is not null ? error + (values.Count > 0 ? "；下方为上次快照，不代表当前额度。" : "") :
             loading ? "正在读取额度，保留上一份数据…" :
             values.Count == 0 ? local ? "暂无本地账号额度；请检查ChatGPT登录及认证文件。" : "暂无 Codex 账号。演示账号数量可在设置中调整；CPA 模式请检查账号是否启用。" :
+            values.Any(account => account.CachedAt is not null) ? "部分账号沿用超时前的额度；查看账号行上的取样时间。" :
             valid != values.Count ? "部分账号失败、选定窗口缺失或到期；仅有效窗口计入对应水位。" :
             demo ? "当前为假数据。百分比参考示例，邮箱已匿名化；重置时间为相对演示时间。" :
             "只读取额度，不重置、不修改账号；已过时间按各自额度重置周期计算。";

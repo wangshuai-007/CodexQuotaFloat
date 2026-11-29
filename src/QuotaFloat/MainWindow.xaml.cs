@@ -39,7 +39,7 @@ public partial class MainWindow : Window
         persistSettings = persist;
         settings = options;
         managementKey = key;
-        session = new QuotaSession(settings, key);
+        session = new QuotaSession(settings, key, persistQuotaCache: persist);
         traffic = new TrafficSession(settings, key, trafficHandler, createKeeper);
         InitializeComponent();
         Icon = (System.Windows.Media.ImageSource)FindResource("AppIcon");
@@ -160,10 +160,11 @@ public partial class MainWindow : Window
 
     private void UpdateViews()
     {
-        DisplayAccounts = AccountOrdering.Apply(session.Accounts, settings.AccountOrder);
+        var now = DateTimeOffset.Now;
+        DisplayAccounts = AccountOrdering.Apply(session.Accounts.Select(a => QuotaRetention.Trim(a, now)).ToArray(), settings.AccountOrder);
         var label = session.Loading ? "读取中" : session.Error is not null ? "连接失败" : settings.UseDemo ? "演示" : settings.UseLocalAuth ? "本地" : "CPA";
         Gauge.DisplayMode = settings.QuotaDisplay;
-        Gauge.Update(DisplayAccounts, label, DateTimeOffset.Now, session.Error is not null, !settings.ReducedMotion);
+        Gauge.Update(DisplayAccounts, label, now, session.Error is not null, !settings.ReducedMotion);
         details.Update(DisplayAccounts, settings.UseDemo, settings.AlwaysOnTop, pinned,
             session.Error, session.Loading, session.UpdatedAt, settings.UseLocalAuth && !settings.UseDemo, settings.QuotaDisplay,
             windowTopmost: menuHasPriority ? false : null);

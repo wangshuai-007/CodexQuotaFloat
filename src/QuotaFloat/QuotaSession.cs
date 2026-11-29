@@ -16,6 +16,9 @@ public sealed class QuotaSession : IDisposable
     private AppSettings settings;
     private string key;
     private IQuotaSource? source;
+    private readonly bool persistQuotaCache;
+    private string? cacheSource;
+    private Dictionary<string, QuotaSample> quotaCache = new(StringComparer.Ordinal);
     public IReadOnlyList<AccountQuota> Accounts { get; private set; } = [];
     public string? Error { get; private set; }
     public bool Loading { get; private set; }
@@ -23,8 +26,8 @@ public sealed class QuotaSession : IDisposable
     public DateTimeOffset? UpdatedAt { get; private set; }
     public event Action? Changed;
 
-    public QuotaSession(AppSettings options, string managementKey)
-    { settings = options; key = managementKey; }
+    public QuotaSession(AppSettings options, string managementKey, bool persistQuotaCache = false)
+    { settings = options; key = managementKey; this.persistQuotaCache = persistQuotaCache; }
 
     /// <summary>清空旧来源数据并取消旧请求，不把CPA失败回退为假数据。</summary>
     public void Configure(AppSettings options, string managementKey)
@@ -72,8 +75,9 @@ public sealed class QuotaSession : IDisposable
                 new CpaQuotaSource(http, settings.ManagementUrl, key);
             var items = await active.ReadAsync(token);
             if (current != version) return;
-            Accounts = items;
-            UpdatedAt = DateTimeOffset.Now;
+            var now = DateTimeOffset.Now;
+            Accounts = active is CpaQuotaSource ? ApplyCpaCache(items, now) : items;
+            UpdatedAt = now;
             AutoRefreshPaused = false;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
@@ -89,6 +93,34 @@ public sealed class QuotaSession : IDisposable
         {
             if (current == version) { Loading = false; Changed?.Invoke(); }
         }
+    }
+
+    private IReadOnlyList<AccountQuota> ApplyCpaCache(IReadOnlyList<AccountQuota> items, DateTimeOffset now)
+    {
+        var endpoint = CpaQuotaSource.ValidateUrl(settings.ManagementUrl).AbsoluteUri;
+        if (cacheSource != endpoint)
+        {
+            cacheSource = endpoint;
+            quotaCache = persistQuotaCache ? QuotaCacheStore.Load(endpoint) : new(StringComparer.Ordinal);
+        }
+        var next = new Dictionary<string, QuotaSample>(StringComparer.Ordinal);
+        var accounts = items.Select(account =>
+        {
+            if (account.Error is null && account.Id.Length > 0)
+            {
+                next[account.Id] = QuotaSample.Capture(account, now);
+                return account;
+            }
+            if (!account.TimedOut || !quotaCache.TryGetValue(account.Id, out var sample)) return account;
+            var retained = QuotaRetention.UseCached(account, sample, now);
+            if (retained.CachedAt is not null) next[account.Id] = sample;
+            return retained;
+        }).ToArray();
+        if (persistQuotaCache && (next.Count != quotaCache.Count || next.Any(entry =>
+            !quotaCache.TryGetValue(entry.Key, out var old) || !ReferenceEquals(old, entry.Value))))
+            QuotaCacheStore.Save(endpoint, next);
+        quotaCache = next;
+        return accounts;
     }
 
     /// <summary>结束请求与HTTP资源生命周期。</summary>

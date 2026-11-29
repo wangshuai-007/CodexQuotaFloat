@@ -25,7 +25,7 @@ public sealed class AccountRow : Border
         BorderBrush = (Brush)Application.Current.FindResource("Stroke");
         BorderThickness = new Thickness(0, 0, 0, 1);
         Focusable = true;
-        AutomationProperties.SetName(this, $"{account.Name}，5小时剩余{account.FiveHourRemaining:0}%，周剩余{account.WeeklyRemaining:0}%，{account.Error}");
+        AutomationProperties.SetName(this, $"{account.Name}，5小时剩余{account.FiveHourRemaining:0}%，周剩余{account.WeeklyRemaining:0}%，{account.CacheNotice ?? account.Error}");
         var stack = new StackPanel();
         var title = new Grid();
         title.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
@@ -66,9 +66,9 @@ public sealed class AccountRow : Border
             account.WeeklyReset is { } reset ? $"重置 {reset.LocalDateTime:MM/dd HH:mm}" : "周期未知");
         stack.Children.Add(metrics);
         if (account.AdditionalWindows.Count > 0) AddAdditionalMetrics(stack, account, now);
-        if (account.Error is not null || account.IsExpired(now))
-            stack.Children.Add(new TextBlock { Text = account.Error ?? "窗口已到期 · 刷新后更新水位",
-                Foreground = Resource("Danger"), FontSize = 13, TextWrapping = TextWrapping.Wrap,
+        if (account.CacheNotice is not null || account.Error is not null || account.IsExpired(now))
+            stack.Children.Add(new TextBlock { Text = account.CacheNotice ?? account.Error ?? "窗口已到期 · 刷新后更新水位",
+                Foreground = Resource(account.CachedAt is not null ? "Cycle" : "Danger"), FontSize = 13, TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(32, 8, 0, 0) });
     }
 
@@ -95,10 +95,11 @@ public sealed class AccountRow : Border
         }
         stack.Children.Add(metrics);
         if (account.FiveHourRemaining is null && account.WeeklyRemaining is null)
-            stack.Children.Add(new TextBlock { Text = account.Error ?? (account.IsExpired(now) ? "窗口已到期 · 待刷新" :
+            stack.Children.Add(new TextBlock { Text = account.CacheNotice ?? account.Error ?? (account.IsExpired(now) ? "窗口已到期 · 待刷新" :
                 account.AdditionalWindows.Any(window => window.IsMonthly) ? "月额度独立计入 m 水位" :
                 WaterColumns.HasMonth(account) ? "月窗口未知" : "实际周期额度 · 不计入5h/7天水位"),
-                Foreground = Resource(account.Error is not null || account.IsExpired(now) ? "Danger" : "Muted"),
+                Foreground = Resource(account.CachedAt is not null ? "Cycle" :
+                    account.Error is not null || account.IsExpired(now) ? "Danger" : "Muted"),
                 FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(32, 8, 0, 0) });
     }
 

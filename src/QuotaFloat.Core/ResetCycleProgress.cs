@@ -6,7 +6,7 @@ public static class ResetCycleProgress
     /// <summary>失败或未知重置时间不计入；到期保持100%，不自动开启新周期。</summary>
     public static double? Calculate(IEnumerable<AccountQuota> accounts, DateTimeOffset now)
     {
-        var values = accounts.Where(a => a.Error is null).Select(a =>
+        var values = accounts.Where(a => a.Error is null && a.CachedAt is null).Select(a =>
         {
             if (a.WeeklyReset is { } week) return QuotaMath.WeekElapsed(week, now);
             return MonthElapsed(a, now);

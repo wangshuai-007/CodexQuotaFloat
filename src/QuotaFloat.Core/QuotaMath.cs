@@ -9,6 +9,10 @@ public sealed record AccountQuota(
 {
     /// <summary>服务返回的非5h/7天窗口；月窗口独立计入m水位，不折算成5h/7天。</summary>
     public IReadOnlyList<AdditionalQuotaWindow> AdditionalWindows { get; init; } = [];
+    public bool TimedOut { get; init; }
+    public DateTimeOffset? CachedAt { get; init; }
+    public string? CacheNotice => CachedAt is { } captured
+        ? $"请求超时 · 沿用 {captured.LocalDateTime:MM/dd HH:mm} 的额度" : null;
 
     /// <summary>额度是否已过窗口重置时间；到期数据不能假装是新窗口。</summary>
     public bool IsExpired(DateTimeOffset now) =>
@@ -17,7 +21,10 @@ public sealed record AccountQuota(
 
     /// <summary>返回双窗口的可用下限；未知、失败或到期时不计入水位。</summary>
     public double? Available(DateTimeOffset now) =>
-        Error is null && !IsExpired(now) && FiveHourRemaining is { } five && WeeklyRemaining is { } week
+        Error is null && (CachedAt is not null || !IsExpired(now)) &&
+            QuotaRetention.WindowUsable(this, FiveHourReset, now, QuotaRetention.FiveHour) &&
+            QuotaRetention.WindowUsable(this, WeeklyReset, now, QuotaRetention.Week) &&
+            FiveHourRemaining is { } five && WeeklyRemaining is { } week
             ? Math.Min(QuotaMath.Clamp(five), QuotaMath.Clamp(week)) : null;
 }
 
@@ -48,7 +55,8 @@ public static class QuotaMath
         {
             var reset = mode == QuotaDisplayMode.FiveHour ? a.FiveHourReset : a.WeeklyReset;
             var remaining = mode == QuotaDisplayMode.FiveHour ? a.FiveHourRemaining : a.WeeklyRemaining;
-            return reset <= now || remaining is null || !double.IsFinite(remaining.Value)
+            var duration = mode == QuotaDisplayMode.FiveHour ? QuotaRetention.FiveHour : QuotaRetention.Week;
+            return !QuotaRetention.WindowUsable(a, reset, now, duration) || remaining is null || !double.IsFinite(remaining.Value)
                 ? (double?)null : Clamp(remaining.Value);
         }).OfType<double>().ToArray();
         return values.Length == 0 ? null : values.Average();
