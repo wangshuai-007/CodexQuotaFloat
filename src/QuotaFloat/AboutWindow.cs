@@ -6,7 +6,7 @@ using QuotaFloat.Core;
 
 namespace QuotaFloat;
 
-/// <summary>关于及更新对话框；下载期间可取消，只有用户确认才启动安装程序。</summary>
+/// <summary>点下载并安装即开始下载；期间可取消，校验通过后打开安装向导。</summary>
 public sealed class AboutWindow : Window
 {
     internal static Version CurrentVersion => new(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0");
@@ -65,21 +65,48 @@ public sealed class AboutWindow : Window
 
     private async Task InstallAsync()
     {
-        if (release is null || MessageBox.Show(this, "下载并校验新版后将退出浮窗，打开当前用户安装向导。继续？",
-            "更新浮窗", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        if (release is null) return;
         check.IsEnabled = install.IsEnabled = false;
-        status.Text = "正在下载安装包，可关闭此窗口取消…";
+        progress.Value = 0;
+        progress.IsIndeterminate = true;
+        status.Text = "正在通过 Windows 系统代理设置连接 GitHub…";
+        var downloading = true;
         try
         {
-            var path = await updates.DownloadAsync(release, new Progress<int>(value => progress.Value = value), cancellation.Token);
+            var transfer = new Progress<UpdateTransfer>(sample =>
+            {
+                if (!downloading || cancellation.IsCancellationRequested) return;
+                progress.IsIndeterminate = sample.Length is not > 0;
+                if (sample.Length is > 0) progress.Value = Math.Min(100, sample.Received * 100d / sample.Length.Value);
+                const double mib = 1024 * 1024;
+                var total = sample.Length is > 0 ? $" / {sample.Length.Value / mib:0.0}" : "";
+                var speed = sample.BytesPerSecond >= mib ? $"{sample.BytesPerSecond / mib:0.0} MiB/s" :
+                    $"{sample.BytesPerSecond / 1024:0} KiB/s";
+                var route = sample.Connections > 1 ? $"{sample.Connections} 路并行" : "单连接";
+                status.Text = $"已下载 {sample.Received / mib:0.0}{total} MiB · {speed} · {route}（关闭可取消）";
+            });
+            var path = await updates.DownloadAsync(release, null, cancellation.Token, transfer);
+            downloading = false;
+            progress.IsIndeterminate = false;
+            progress.Value = 100;
             cancellation.Token.ThrowIfCancellationRequested();
             status.Text = "校验成功，正在打开安装向导…";
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
             Application.Current.Shutdown();
         }
         catch (Exception e) when (Handled(e))
-        { status.Text = "更新失败或已取消，原版本未替换。请检查网络、磁盘空间，或从GitHub重新下载安装包。"; }
-        finally { check.IsEnabled = true; install.IsEnabled = release is not null; }
+        {
+            status.Text = e is System.Net.Http.HttpRequestException
+                ? "无法下载安装包，原版本未替换。请检查网络或 Windows 系统代理，或从 GitHub 手动下载。"
+                : "更新失败或已取消，原版本未替换。请检查网络、磁盘空间，或从 GitHub 重新下载安装包。";
+        }
+        finally
+        {
+            downloading = false;
+            progress.IsIndeterminate = false;
+            check.IsEnabled = true;
+            install.IsEnabled = release is not null;
+        }
     }
 
     private static bool Handled(Exception e) => e is UpdateCheckFailure or System.Net.Http.HttpRequestException or IOException or

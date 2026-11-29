@@ -1,4 +1,7 @@
 using System.Net.Http;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -7,17 +10,27 @@ namespace QuotaFloat.Core;
 /// <summary>仅使用固定仓库正式Release与固定命名的Windows x64安装包。</summary>
 public sealed record UpdateRelease(Version Version, string Tag, Uri Installer, string FileName, string Digest);
 
-/// <summary>只读检查GitHub正式版，限定下载主机并核对GitHub提供的SHA256。</summary>
-public sealed class GitHubUpdates : IDisposable
+public sealed record UpdateTransfer(long Received, long? Length, double BytesPerSecond)
 {
+    public int Connections { get; init; } = 1;
+}
+
+/// <summary>只读检查GitHub正式版，限定下载主机并核对GitHub提供的SHA256。</summary>
+public sealed partial class GitHubUpdates : IDisposable
+{
+    private const long MaxInstallerBytes = 512L * 1024 * 1024;
     public const string Repository = "https://github.com/wangshuai-007/CodexQuotaFloat";
     private readonly HttpClient client;
     public GitHubUpdates(HttpMessageHandler? handler = null)
     {
-        client = new(handler ?? new HttpClientHandler { AllowAutoRedirect = false })
+        client = new(handler ?? CreateHandler())
             { Timeout = TimeSpan.FromMinutes(5) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("CodexQuotaFloat-Updater/1.0");
     }
+
+    private static HttpMessageHandler CreateHandler() => OperatingSystem.IsWindows()
+        ? new WinHttpHandler { AutomaticRedirection = false, WindowsProxyUsePolicy = WindowsProxyUsePolicy.UseWinInetProxy }
+        : new HttpClientHandler { AllowAutoRedirect = false };
 
     /// <summary>仅比较三段正式版本，不将预览版或草稿作为升级。</summary>
     public static UpdateRelease? Parse(JsonElement root, Version current)
@@ -58,7 +71,8 @@ public sealed class GitHubUpdates : IDisposable
     }
 
     /// <summary>下载到本用户私有随机目录，核验完成才返回安装包；失败清除本次临时文件。</summary>
-    public async Task<string> DownloadAsync(UpdateRelease release, IProgress<int>? progress, CancellationToken token)
+    public async Task<string> DownloadAsync(UpdateRelease release, IProgress<int>? progress, CancellationToken token,
+        IProgress<UpdateTransfer>? transfer = null)
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "CodexQuotaFloat", "updates", Guid.NewGuid().ToString("N"));
@@ -66,15 +80,28 @@ public sealed class GitHubUpdates : IDisposable
         var path = Path.Combine(folder, release.FileName);
         try
         {
-            using var response = await DownloadResponseAsync(release.Installer, token);
-            response.EnsureSuccessStatusCode();
-            await using var input = await response.Content.ReadAsStreamAsync(token);
-            await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                await CopyLimitedAsync(input, output, 512L * 1024 * 1024, progress, token, response.Content.Headers.ContentLength);
-            await using var file = File.OpenRead(path);
-            var hash = Convert.ToHexString(await SHA256.HashDataAsync(file, token));
-            if (!hash.Equals(release.Digest, StringComparison.OrdinalIgnoreCase))
-                throw new FormatException("安装包SHA256校验失败，禁止运行");
+            var (response, asset) = await DownloadResponseAsync(release.Installer, token, new(0, 0)).ConfigureAwait(false);
+            using (response)
+            {
+                if (response.StatusCode == HttpStatusCode.OK)
+                {
+                    await SaveSingleAsync(response, path, release.Digest, progress, transfer, token).ConfigureAwait(false);
+                    return path;
+                }
+                if (response.StatusCode == HttpStatusCode.PartialContent)
+                {
+                    var length = response.Content.Headers.ContentRange?.Length ?? 0;
+                    RequireRange(response, 0, 0, length);
+                    response.Dispose();
+                    if (length >= 8 * 1024 * 1024 &&
+                        await TrySaveParallelAsync(asset, path, length, release.Digest, progress, transfer, token).ConfigureAwait(false))
+                        return path;
+                }
+                else if (response.StatusCode != HttpStatusCode.RequestedRangeNotSatisfiable)
+                    response.EnsureSuccessStatusCode();
+            }
+            var (full, _) = await DownloadResponseAsync(release.Installer, token).ConfigureAwait(false);
+            using (full) await SaveSingleAsync(full, path, release.Digest, progress, transfer, token).ConfigureAwait(false);
             return path;
         }
         catch
@@ -84,15 +111,39 @@ public sealed class GitHubUpdates : IDisposable
         }
     }
 
-    private async Task<HttpResponseMessage> DownloadResponseAsync(Uri uri, CancellationToken token)
+    private static async Task SaveSingleAsync(HttpResponseMessage response, string path, string expected,
+        IProgress<int>? progress, IProgress<UpdateTransfer>? transfer, CancellationToken token)
+    {
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != HttpStatusCode.OK) throw new FormatException("未收到完整安装包");
+        await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        await using (var output = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan))
+            await CopyLimitedAsync(input, output, MaxInstallerBytes, progress, token,
+                response.Content.Headers.ContentLength, digest, transfer).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        VerifyDigest(digest.GetHashAndReset(), expected);
+    }
+
+    private static void VerifyDigest(byte[] digest, string expected)
+    {
+        if (!Convert.ToHexString(digest).Equals(expected, StringComparison.OrdinalIgnoreCase))
+            throw new FormatException("安装包SHA256校验失败，禁止运行");
+    }
+
+    private async Task<(HttpResponseMessage Response, Uri Asset)> DownloadResponseAsync(Uri uri, CancellationToken token,
+        RangeHeaderValue? range = null)
     {
         for (var i = 0; i < 5; i++)
         {
             if (uri.Scheme != "https" || !uri.IsDefaultPort || !string.IsNullOrEmpty(uri.UserInfo) ||
                 uri.Host is not ("github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com"))
                 throw new FormatException("拒绝不受信任的下载地址");
-            var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, token);
-            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return response;
+            using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+            request.Headers.Range = range;
+            var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if ((int)response.StatusCode is not (301 or 302 or 303 or 307 or 308)) return (response, uri);
             var location = response.Headers.Location;
             response.Dispose();
             if (location is null) throw new FormatException("下载重定向缺少地址");
@@ -102,19 +153,35 @@ public sealed class GitHubUpdates : IDisposable
     }
 
     private static async Task CopyLimitedAsync(Stream input, Stream output, long limit, IProgress<int>? progress,
-        CancellationToken token, long? length = null)
+        CancellationToken token, long? length = null, IncrementalHash? digest = null,
+        IProgress<UpdateTransfer>? transfer = null)
     {
         if (length > limit) throw new FormatException("下载文件超过安全大小上限");
-        var bytes = new byte[65536];
+        var bytes = new byte[128 * 1024];
         long total = 0;
+        long reported = 0;
+        var timer = transfer is not null || progress is not null ? Stopwatch.StartNew() : null;
+        var lastReport = TimeSpan.Zero;
+        void Report()
+        {
+            if (timer is null) return;
+            var elapsed = timer.Elapsed;
+            if (length is > 0) progress?.Report((int)Math.Min(100, total * 100 / length.Value));
+            transfer?.Report(new(total, length, (total - reported) / Math.Max(0.001, (elapsed - lastReport).TotalSeconds)));
+            reported = total;
+            lastReport = elapsed;
+        }
         int count;
-        while ((count = await input.ReadAsync(bytes, token)) != 0)
+        while ((count = await input.ReadAsync(bytes, token).ConfigureAwait(false)) != 0)
         {
             total += count;
             if (total > limit) throw new FormatException("下载文件超过安全大小上限");
-            await output.WriteAsync(bytes.AsMemory(0, count), token);
-            if (length is > 0) progress?.Report((int)Math.Min(100, total * 100 / length.Value));
+            await output.WriteAsync(bytes.AsMemory(0, count), token).ConfigureAwait(false);
+            digest?.AppendData(bytes, 0, count);
+            if (timer is not null && timer.Elapsed - lastReport >= TimeSpan.FromMilliseconds(300)) Report();
         }
+        if (length is { } expected && total != expected) throw new IOException("下载大小与服务器声明不一致");
+        if (reported != total) Report();
     }
 
     public void Dispose() => client.Dispose();
