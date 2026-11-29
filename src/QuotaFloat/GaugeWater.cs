@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using QuotaFloat.Core;
 
 namespace QuotaFloat;
@@ -22,23 +23,47 @@ public sealed partial class QuotaGauge
     private static readonly Brush WaterFiveInk = BrushOf("#206A9D");
     private static readonly Brush WaterWeekInk = BrushOf("#116C55");
     private static Brush WaterMonthInk => (Brush)Application.Current.FindResource("Month");
-    private static readonly Brush FastCrestGlow = new LinearGradientBrush(ColorOf("#CCF2FFFA"), ColorOf("#00F2FFFA"), 90);
-    private static readonly Brush FastCurrent = new LinearGradientBrush
+    private static readonly Pen BubbleEdge = new(BrushOf("#9CFFFFFF"), 0.85);
+    private static readonly Brush BubbleFill = BrushOf("#2234707A");
+    private DispatcherTimer? fastBubbleTimer;
+    private bool animateFastBubbles;
+    private double fastBubblePhase;
+
+    private void UpdateFastBubbleTimer()
     {
-        StartPoint = new Point(0, 0), EndPoint = new Point(0, 1),
-        GradientStops =
-        [
-            new GradientStop(ColorOf("#00FFFFFF"), 0),
-            new GradientStop(ColorOf("#88F3FFFA"), 0.42),
-            new GradientStop(ColorOf("#00FFFFFF"), 1)
-        ]
-    };
+        if (fastIndicator != "FAST" || !IsVisible || !animateFastBubbles ||
+            !SystemParameters.ClientAreaAnimation || stale || !waterColumns.Any(column => column.Remaining > 2))
+        {
+            fastBubbleTimer?.Stop();
+            SetFastBubblePhase(0);
+            return;
+        }
+        if (fastBubbleTimer is null)
+        {
+            fastBubbleTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(65) };
+            fastBubbleTimer.Tick += (_, _) =>
+            {
+                if (!SystemParameters.ClientAreaAnimation) { UpdateFastBubbleTimer(); return; }
+                SetFastBubblePhase((fastBubblePhase + 0.039) % 1);
+            };
+        }
+        if (!fastBubbleTimer.IsEnabled) fastBubbleTimer.Start();
+    }
+
+    internal void SetFastBubblePhase(double phase)
+    {
+        if (fastBubblePhase == phase) return;
+        fastBubblePhase = phase;
+        InvalidateVisual();
+    }
 
     private void UpdateWater(IReadOnlyList<AccountQuota> values, DateTimeOffset time, bool animate)
     {
         var five = QuotaMath.WindowWaterLevel(values, time, QuotaDisplayMode.FiveHour);
         var week = QuotaMath.WindowWaterLevel(values, time, QuotaDisplayMode.SevenDay);
         waterColumns = WaterColumns.Build(values, time, DisplayMode);
+        animateFastBubbles = animate;
+        UpdateFastBubbleTimer();
         var month = waterColumns.FirstOrDefault(column => column.Id == "m")?.Remaining;
         AnimateLevel(LevelProperty, five ?? 0, animate);
         AnimateLevel(WeeklyLevelProperty, week ?? 0, animate);
@@ -104,21 +129,30 @@ public sealed partial class QuotaGauge
         dc.PushClip(new RectangleGeometry(new Rect(left, 42, width, 239)));
         dc.DrawGeometry(new LinearGradientBrush(ColorOf(id == "m" ? "#E9D9F0" : id == "7d" ? "#C5E8D9" : "#C1E4F3"),
             ColorOf(id == "m" ? "#B888CD" : id == "7d" ? "#6AB899" : "#78ADD1"), 90) { Opacity = stale ? 0.28 : 0.8 }, null, water);
-        if (fastIndicator == "FAST" && level > 0)
+        if (fastIndicator == "FAST" && !stale && level > 2)
         {
             dc.PushClip(water);
-            dc.PushOpacity(stale ? 0.25 : 1);
-            dc.DrawRectangle(FastCrestGlow, null, new Rect(left, y, width, 27));
-            var depth = 278 - y;
-            dc.DrawRoundedRectangle(FastCurrent, null,
-                new Rect(left + width * 0.21, y + depth * 0.14, Math.Max(1, width * 0.105), depth * 0.52), 1, 1);
-            dc.DrawRoundedRectangle(FastCurrent, null,
-                new Rect(left + width * 0.78, y + depth * 0.42, 1, depth * 0.32), 0.5, 0.5);
-            dc.Pop();
+            DrawFastBubbles(dc, left, width, y);
             dc.Pop();
         }
         DrawWaterSurface(dc, left, width, y, id);
         dc.Pop();
+    }
+
+    private void DrawFastBubbles(DrawingContext dc, double left, double width, double surface)
+    {
+        // 只在液面下方冒泡；水面本身不动，始终指向实际额度。
+        var depth = Math.Min(40, 278 - surface);
+        for (var i = 0; i < (width > 20 ? 4 : 3); i++)
+        {
+            var phase = (fastBubblePhase + i * 0.31 + left * 0.017 + 0.19) % 1;
+            var radius = i % 2 == 0 ? 1.65 : 1.05;
+            var x = left + width * (0.25 + i % 3 * 0.24) + Math.Sin(phase * Math.Tau + i) * 0.7;
+            var y = surface + 3 + (depth - 4) * (1 - phase);
+            dc.PushOpacity(Math.Min(1, Math.Min(phase, 1 - phase) * 7));
+            dc.DrawEllipse(BubbleFill, BubbleEdge, new Point(x, y), radius, radius);
+            dc.Pop();
+        }
     }
 
     private void DrawWaterSurface(DrawingContext dc, double left, double width, double y, string id)
@@ -132,7 +166,7 @@ public sealed partial class QuotaGauge
         }
         dc.PushOpacity(stale ? 0.3 : 0.9);
         dc.DrawGeometry(null, new Pen(Brushes.White, 2), surface);
-        dc.DrawGeometry(null, new Pen(WaterInk(id), 0.65), surface);
+        dc.DrawGeometry(null, new Pen(WaterInk(id), 1), surface);
         dc.Pop();
     }
 }

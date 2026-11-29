@@ -18,6 +18,59 @@
   <Setter Property="Foreground" Value="{StaticResource Ink}"/>
  </Style>
  <local:AppIconExtension x:Key="AppIcon"/>
+ <Style x:Key="IconContextMenu" TargetType="ContextMenu">
+  <Setter Property="ItemsPanel">
+   <Setter.Value><ItemsPanelTemplate><local:MenuWheel KeyboardNavigation.DirectionalNavigation="Cycle"/></ItemsPanelTemplate></Setter.Value>
+  </Setter>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="ContextMenu">
+     <Grid>
+      <Ellipse Fill="{StaticResource Surface}" Stroke="#C6D9D8"/>
+      <Ellipse Width="92" Height="92" Stroke="#DEEAE8" IsHitTestVisible="False"/>
+      <ItemsPresenter/>
+     </Grid>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+ <Style x:Key="IconMenuAction" TargetType="MenuItem">
+  <Setter Property="Foreground" Value="{StaticResource Ink}"/>
+  <Setter Property="Width" Value="32"/>
+  <Setter Property="Height" Value="32"/>
+  <Setter Property="Background" Value="#F6FAF9"/>
+  <Setter Property="ToolTipService.InitialShowDelay" Value="220"/>
+  <Setter Property="ToolTipService.ShowOnDisabled" Value="True"/>
+  <Setter Property="ToolTipService.Placement" Value="Right"/>
+  <Setter Property="Template">
+   <Setter.Value>
+    <ControlTemplate TargetType="MenuItem">
+     <Border x:Name="Tile" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="18">
+      <Grid>
+       <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       <Ellipse x:Name="Active" Width="4" Height="4" Fill="{StaticResource Week}" Margin="0,4,5,0"
+                HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="Collapsed"/>
+      </Grid>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="Tile" Property="Background" Value="#E0EFEB"/>
+       <Setter TargetName="Active" Property="Visibility" Value="Visible"/>
+      </Trigger>
+      <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="#77999C"/></Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="#77999C"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Tile" Property="Opacity" Value="0.52"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value>
+  </Setter>
+ </Style>
+ <Style x:Key="IconMenuExit" TargetType="MenuItem" BasedOn="{StaticResource IconMenuAction}">
+  <Setter Property="Width" Value="36"/>
+  <Setter Property="Height" Value="36"/>
+  <Setter Property="Foreground" Value="{StaticResource Danger}"/>
+  <Setter Property="Background" Value="#F8EBE8"/>
+ </Style>
  <Style TargetType="Window">
   <Setter Property="Icon" Value="{StaticResource AppIcon}"/>
   <Setter Property="FontFamily" Value="Segoe UI Variable Text"/>

@@ -36,6 +36,7 @@ public sealed partial class QuotaGauge : FrameworkElement
     {
         if (fastIndicator == label) return;
         fastIndicator = label;
+        UpdateFastBubbleTimer();
         InvalidateVisual();
     }
 
@@ -44,6 +45,8 @@ public sealed partial class QuotaGauge : FrameworkElement
         Width = 32;
         Height = 280;
         Focusable = true;
+        IsVisibleChanged += (_, _) => UpdateFastBubbleTimer();
+        Unloaded += (_, _) => fastBubbleTimer?.Stop();
         Cursor = System.Windows.Input.Cursors.Hand;
     }
 

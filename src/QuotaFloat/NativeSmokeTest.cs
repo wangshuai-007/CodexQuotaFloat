@@ -29,9 +29,9 @@ public partial class MainWindow
         }
         await CheckHoverAsync(checks);
         var menuChecks = new List<string>();
-        await CheckContextMenuAsync(menuChecks);
-        await CheckSystemMenuAsync(menuChecks);
         Directory.CreateDirectory(output);
+        await CheckContextMenuAsync(menuChecks, output);
+        await CheckSystemMenuAsync(menuChecks);
         File.WriteAllLines(Path.Combine(output, "menu-checks.txt"), menuChecks, new UTF8Encoding(false));
         checks.AddRange(menuChecks);
         await CheckTrafficHoverAsync(checks);
@@ -47,11 +47,16 @@ public partial class MainWindow
         Close();
     }
 
-    private async Task CheckContextMenuAsync(List<string> checks)
+    private async Task CheckContextMenuAsync(List<string> checks, string output)
     {
         ShowPeekAt(50);
         Check(peek.IsVisible && IsNativeTopmost(peek), "右键前悬停提示正常置顶", checks);
         menu.PlacementTarget = Gauge;
+        // 演示离线呈现已开启的 Fast 项，不访问服务器。
+        fastStatus = new(true, true, false, false);
+        ShowFastStatus();
+        fastMenu.Visibility = Visibility.Visible;
+        fastMenu.IsEnabled = true;
         menu.IsOpen = true;
         await Task.Delay(120);
         ShowPeekAt(230);
@@ -60,7 +65,32 @@ public partial class MainWindow
         Check(menuHasPriority && menu.IsOpen && !peek.IsVisible && !IsNativeTopmost(this) &&
             !IsNativeTopmost(details) && ClientAttachment.IsAbove(menuHandle, new WindowInteropHelper(this).Handle),
             "右键菜单实际位于浮窗之上，刷新和悬停不抢层级", checks);
+        var actions = menu.Items.OfType<System.Windows.Controls.MenuItem>().ToArray();
+        var center = new Point(menu.ActualWidth / 2, menu.ActualHeight / 2);
+        Vector Offset(System.Windows.Controls.MenuItem item) =>
+            item.TranslatePoint(new Point(item.ActualWidth / 2, item.ActualHeight / 2), menu) - center;
+        Check(actions.Length == 9 && actions.All(item => item.Header is System.Windows.Shapes.Path &&
+            item.ToolTip is System.Windows.Controls.TextBlock { Text.Length: > 0 } tip &&
+            System.Windows.Automation.AutomationProperties.GetName(item) == tip.Text) &&
+            fastMenu.IsChecked && Math.Abs(menu.ActualWidth - 140) < 2 && Math.Abs(menu.ActualHeight - 140) < 2 &&
+            actions.Take(8).All(item => Offset(item).Length is > 44 and < 48 && item.ActualWidth >= 32) &&
+            Enumerable.Range(0, 8).All(i => (Offset(actions[i]) - Offset(actions[(i + 1) % 8])).Length > 33) &&
+            actions[^1].ToolTip is System.Windows.Controls.TextBlock { Text: "退出浮窗" } &&
+            Offset(actions[^1]).Length < 2,
+            "轮盘八个功能围绕圆心退出；保留说明、选中和辅助名称", checks);
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(menu.ActualWidth),
+            (int)Math.Ceiling(menu.ActualHeight), 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        bitmap.Render(menu);
+        var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using (var stream = File.Create(Path.Combine(output, "icon-menu.png"))) encoder.Save(stream);
+        fastMenu.Visibility = Visibility.Collapsed;
+        menu.UpdateLayout();
+        Check(Offset(actions[^1]).Length < 2 &&
+            actions.Take(8).Where(item => item.IsVisible).All(item => Offset(item).Length is > 44 and < 48),
+            "Fast 不可用时其余七个功能保持环形，退出仍在圆心", checks);
         menu.IsOpen = false;
+        ResetFastStatus();
         for (var attempt = 0; menuHasPriority && attempt < 20; attempt++) await Task.Delay(50);
         ShowPeekAt(50);
         Check(!menuHasPriority && IsNativeTopmost(this) && peek.IsVisible && IsNativeTopmost(peek),

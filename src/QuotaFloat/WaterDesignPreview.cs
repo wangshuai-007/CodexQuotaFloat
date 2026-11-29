@@ -31,21 +31,33 @@ internal static class WaterDesignPreview
         var gauge = new QuotaGauge { DisplayMode = QuotaDisplayMode.Split };
         gauge.Update([new("design", "设计样例", "Codex", five, week, now.AddHours(4), now.AddDays(6))],
             "演示", now, stale, false);
-        gauge.Measure(new Size(32, 280)); gauge.Arrange(new Rect(0, 0, 32, 280));
-        var native = new RenderTargetBitmap(32, 280, 96, 96, PixelFormats.Pbgra32); native.Render(gauge);
+        var host = new Grid(); host.Children.Add(gauge);
+        host.Measure(new Size(32, 280)); host.Arrange(new Rect(0, 0, 32, 280));
+        host.UpdateLayout();
+        var native = new RenderTargetBitmap(32, 280, 96, 96, PixelFormats.Pbgra32); native.Render(host);
         var pixels = new byte[32 * 280 * 4]; native.CopyPixels(pixels, 128, 0);
         if (index == 5)
         {
             gauge.SetFastIndicator("FAST");
-            gauge.UpdateLayout();
-            var active = new RenderTargetBitmap(32, 280, 96, 96, PixelFormats.Pbgra32); active.Render(gauge);
+            host.UpdateLayout();
+            var active = new RenderTargetBitmap(32, 280, 96, 96, PixelFormats.Pbgra32); active.Render(host);
             var fast = new byte[pixels.Length]; active.CopyPixels(fast, 128, 0);
             Check(!fast.AsSpan(32 * 128, 12 * 128).SequenceEqual(pixels.AsSpan(32 * 128, 12 * 128)), "Fast 绘制状态徽标", report);
-            Check(!fast.AsSpan(192 * 128, 16 * 128).SequenceEqual(pixels.AsSpan(192 * 128, 16 * 128)), "Fast 绘制液体纹理", report);
-            Check(fast.AsSpan(48 * 128, 8 * 128).SequenceEqual(pixels.AsSpan(48 * 128, 8 * 128)) &&
-                gauge.Level == 75 && gauge.WeeklyLevel == 78, "Fast 不改变水位数字或水面以上区域", report);
+            Check(fast.AsSpan(48 * 128, 12 * 128).SequenceEqual(pixels.AsSpan(48 * 128, 12 * 128)) &&
+                fast.AsSpan(140 * 128).SequenceEqual(pixels.AsSpan(140 * 128)) &&
+                gauge.Level == 75 && gauge.WeeklyLevel == 78, "Fast 只在液面下方冒泡，不改变额度、水面或底部统计", report);
+            gauge.SetFastBubblePhase(0.39);
+            host.UpdateLayout();
+            var next = new RenderTargetBitmap(32, 280, 96, 96, PixelFormats.Pbgra32); next.Render(host);
+            var frame = new byte[fast.Length]; next.CopyPixels(frame, 128, 0);
+            Check(!fast.SequenceEqual(frame) &&
+                fast.AsSpan(0, 66 * 128).SequenceEqual(frame.AsSpan(0, 66 * 128)),
+                "Fast 两帧气泡位置不同，双栏水面及标题保持稳定", report);
+            var frameEncoder = new PngBitmapEncoder(); frameEncoder.Frames.Add(BitmapFrame.Create(next));
+            using var frameFile = File.Create(Path.Combine(output, "preview-fast-bubbles-frame.png"));
+            frameEncoder.Save(frameFile);
         }
-        var left = (200 * 32 + 10) * 4; var right = (266 * 32 + 22) * 4;
+        var left = (200 * 32 + 10) * 4; var right = (204 * 32 + 24) * 4;
         if (five is null or 0) Check(pixels[left + 2] > 220, name + "不伪造左侧水位", report);
         if (week > 0 && !stale) Check(pixels[right + 1] > pixels[right] + 5,
             name + "保留右侧全高渐变水位", report);
@@ -54,14 +66,19 @@ internal static class WaterDesignPreview
             Background = (Brush)Application.Current.FindResource("Surface") };
         canvas.Children.Add(new TextBlock { Text = "左5h / 右7天 · " + name, FontSize = 12,
             Margin = new Thickness(16, 15, 0, 0) });
-        Canvas.SetLeft(gauge, index == 5 ? 194 : 94); Canvas.SetTop(gauge, 48); canvas.Children.Add(gauge);
+        Canvas.SetLeft(host, index == 5 ? 194 : 94); Canvas.SetTop(host, 48); canvas.Children.Add(host);
         if (index == 5)
         {
-            var header = FastGlyph.MenuHeader("关闭 CPA 全局 Fast");
+            var header = new StackPanel { Orientation = Orientation.Horizontal };
+            var bolt = MenuAction.Create("关闭 CPA 全局 Fast", FastGlyph.Bolt, checkable: true, filled: true);
+            bolt.IsChecked = true;
+            header.Children.Add(bolt);
+            header.Children.Add(new TextBlock { Text = "悬停：关闭 CPA 全局 Fast", FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0) });
             var menuSample = new Border
             {
                 Child = header, Background = Brushes.White, BorderBrush = (Brush)Application.Current.FindResource("Stroke"),
-                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(8)
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(3)
             };
             Canvas.SetLeft(menuSample, 12); Canvas.SetTop(menuSample, 58); canvas.Children.Add(menuSample);
         }

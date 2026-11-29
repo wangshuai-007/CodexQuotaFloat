@@ -118,22 +118,25 @@ public partial class MainWindow : Window
 
     private void WireMenu()
     {
-        var top = new MenuItem { Header = "始终置顶", IsCheckable = true, IsChecked = settings.AlwaysOnTop };
+        menu.Style = (Style)FindResource("IconContextMenu");
+        var top = MenuAction.Create("始终置顶", "M 5,2 H 13 L 11,7 L 14,11 H 4 L 7,7 Z M 9,11 V 16", true);
+        top.IsChecked = settings.AlwaysOnTop;
         top.Click += (_, _) => SetTopmost(top.IsChecked);
-        var dock = new MenuItem { Header = "边缘自动停靠", IsCheckable = true, IsChecked = settings.DockToEdge };
+        var dock = MenuAction.Create("边缘自动停靠", "M 15,2 V 16 M 3,4 H 11 V 14 H 3 Z M 5.5,9 H 8.5", true);
+        dock.IsChecked = settings.DockToEdge;
         dock.Click += (_, _) => { settings.DockToEdge = dock.IsChecked; SavePosition(); };
-        var detail = new MenuItem { Header = "查看全部账号" };
+        var detail = MenuAction.Create("查看全部账号", "M 3,4 H 4 M 7,4 H 15 M 3,9 H 4 M 7,9 H 15 M 3,14 H 4 M 7,14 H 15");
         detail.Click += (_, _) => { pinned = true; Expand(true); };
-        var refresh = new MenuItem { Header = "刷新额度    F5" };
+        var refresh = MenuAction.Create("刷新额度（F5）", "M 15,7 A 6,6 0 1 0 15,11 M 15,2 V 7 H 10");
         refresh.Click += async (_, _) => await RefreshAll(true);
-        var configure = new MenuItem { Header = "设置    Ctrl+," };
+        var configure = MenuAction.Create("设置（Ctrl+,）", "M 3,4 H 15 M 3,9 H 15 M 3,14 H 15 M 6,2 V 6 M 12,7 V 11 M 7,12 V 16");
         configure.Click += (_, _) => OpenSettings();
-        var aboutItem = new MenuItem { Header = "关于与更新" };
+        var aboutItem = MenuAction.Create("关于与更新", "M 9,2 A 7,7 0 1 1 9,16 A 7,7 0 1 1 9,2 M 9,8 V 12 M 9,5.5 V 5.7");
         aboutItem.Click += (_, _) => OpenAbout();
-        menu.Items.Add(aboutItem);
-        var quit = new MenuItem { Header = "退出浮窗" };
+        var quit = MenuAction.Create("退出浮窗", "M 9,2 H 3 V 16 H 9 M 8,9 H 16 M 13,6 L 16,9 L 13,12");
+        quit.Style = (Style)FindResource("IconMenuExit");
         quit.Click += (_, _) => Close();
-        foreach (var item in new object[] { detail, top, dock, refresh, configure, new Separator(), quit }) menu.Items.Add(item);
+        foreach (var item in new[] { detail, top, dock, refresh, configure, aboutItem, quit }) menu.Items.Add(item);
         menu.Opened += (_, _) => { top.IsChecked = settings.AlwaysOnTop; dock.IsChecked = settings.DockToEdge; UpdateMenuPriority(); };
         menu.Closed += (_, _) => { hoverTimer.Start(); QueueForegroundUpdate(); };
         Gauge.ContextMenu = menu;

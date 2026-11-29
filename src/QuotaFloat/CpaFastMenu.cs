@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Automation;
 using System.Windows.Controls;
 using QuotaFloat.Core;
 
@@ -12,7 +11,7 @@ public partial class MainWindow
 {
     private readonly HttpClient fastHttp = new(new HttpClientHandler { AllowAutoRedirect = false })
         { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 2 * 1024 * 1024 };
-    private readonly MenuItem fastMenu = new() { IsCheckable = true };
+    private readonly MenuItem fastMenu = MenuAction.Create("CPA Fast", FastGlyph.Bolt, checkable: true, filled: true);
     private CpaFastStatus? fastStatus;
     private CancellationTokenSource? fastRequest;
     private string? fastError;
@@ -94,7 +93,6 @@ public partial class MainWindow
             not null => "开启 CPA 全局 Fast",
             _ => "CPA Fast · " + (fastError ?? "尚未读取")
         };
-        fastMenu.Header = FastGlyph.MenuHeader(label);
-        AutomationProperties.SetName(fastMenu, label);
+        MenuAction.SetLabel(fastMenu, label);
     }
 }

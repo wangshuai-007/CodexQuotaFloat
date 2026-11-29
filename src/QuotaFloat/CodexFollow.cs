@@ -20,7 +20,8 @@ public partial class MainWindow
     private bool menuHasPriority;
     private bool EffectiveTopmost => !menuHasPriority && attachedClient == IntPtr.Zero && settings.AlwaysOnTop;
     private IEnumerable<IntPtr> OwnHandles => new Window[] { this, details, peek }.Select(w => new WindowInteropHelper(w).Handle);
-    private readonly MenuItem followMenu = new() { Header = "跟随 Codex 显示/隐藏", IsCheckable = true };
+    private readonly MenuItem followMenu = MenuAction.Create("跟随 Codex 客户端",
+        "M 2,2 H 12 V 11 H 2 Z M 2,5 H 12 M 8,13 V 16 H 16 V 8 H 14", true);
 
     private void WireClientFollow()
     {
