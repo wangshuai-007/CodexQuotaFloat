@@ -9,10 +9,12 @@ public sealed record AccountQuota(
 {
     /// <summary>服务返回的非5h/7天窗口；月窗口独立计入m水位，不折算成5h/7天。</summary>
     public IReadOnlyList<AdditionalQuotaWindow> AdditionalWindows { get; init; } = [];
-    public bool TimedOut { get; init; }
+    /// <summary>允许沿用缓存的短错误原因，例如请求超时或网关临时故障。</summary>
+    public string? TransientFailure { get; init; }
     public DateTimeOffset? CachedAt { get; init; }
+    public QuotaRetryProgress? RetryProgress { get; init; }
     public string? CacheNotice => CachedAt is { } captured
-        ? $"请求超时 · 沿用 {captured.LocalDateTime:MM/dd HH:mm} 的额度" : null;
+        ? $"{TransientFailure} · 沿用 {captured.LocalDateTime:MM/dd HH:mm} 的额度" : null;
 
     /// <summary>额度是否已过窗口重置时间；到期数据不能假装是新窗口。</summary>
     public bool IsExpired(DateTimeOffset now) =>

@@ -73,7 +73,8 @@ public sealed class CpaQuotaSource(HttpClient client, string managementUrl, stri
                 code.ValueKind != JsonValueKind.Number || !code.TryGetInt32(out var status))
                 throw new FormatException("CPA 代理响应缺少 status_code。");
             if (status is < 200 or >= 300)
-                return new(id, name, plan, null, null, null, null, $"额度服务 HTTP {status} · 请检查账号");
+                return new AccountQuota(id, name, plan, null, null, null, null, $"额度服务 HTTP {status} · 请检查账号")
+                { TransientFailure = IsTransientGatewayError(status) ? $"额度服务 HTTP {status}" : null };
             if (!result.TryGetProperty("body", out var body)) throw new FormatException("额度响应缺少 body。");
             if (body.ValueKind != JsonValueKind.String) return CpaParser.Parse(body, id, name, plan);
             using var usage = JsonDocument.Parse(body.GetString() ?? "{}");
@@ -81,7 +82,7 @@ public sealed class CpaQuotaSource(HttpClient client, string managementUrl, stri
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            return new AccountQuota(id, name, plan, null, null, null, null, "请求超时 · 可手动刷新") { TimedOut = true };
+            return new AccountQuota(id, name, plan, null, null, null, null, "请求超时 · 可手动刷新") { TransientFailure = "请求超时" };
         }
         catch (HttpRequestException error) when (error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
@@ -89,9 +90,16 @@ public sealed class CpaQuotaSource(HttpClient client, string managementUrl, stri
         }
         catch (Exception error) when (error is HttpRequestException or JsonException or FormatException)
         {
-            return new(id, name, plan, null, null, null, null, SafeError(error));
+            return new AccountQuota(id, name, plan, null, null, null, null, SafeError(error))
+            {
+                TransientFailure = error is HttpRequestException { StatusCode: { } status } && IsTransientGatewayError((int)status)
+                    ? $"CPA HTTP {(int)status}" : null
+            };
         }
     }
+
+    /// <summary>判定适合沿用缓存的暂时性网关错误。</summary>
+    public static bool IsTransientGatewayError(int status) => status is 502 or 503 or 504;
 
     private async Task<HttpResponseMessage> RequestAsync(Uri root, string path, object? body, CancellationToken token)
     {

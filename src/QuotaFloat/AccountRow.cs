@@ -16,16 +16,21 @@ public sealed class AccountRow : Border
     public event Action<int>? OrderRequested;
     public event Action<bool>? SortingChanged;
     private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Hidden };
+    private readonly List<ProgressBar> cacheBars = [];
+    private readonly QuotaRetryProgress? retryProgress;
     internal void ShowActionsForPreview() => actions.Visibility = Visibility.Visible;
     /// <summary>构造可读、可聚焦的额度详情行。</summary>
-    public AccountRow(AccountQuota account, int index, DateTimeOffset now)
+    public AccountRow(AccountQuota account, int index, DateTimeOffset now, TimeSpan? cacheInterval = null)
     {
         AccountId = account.Id;
+        retryProgress = account.RetryProgress;
         Padding = new Thickness(16, 12, 16, 14);
         BorderBrush = (Brush)Application.Current.FindResource("Stroke");
         BorderThickness = new Thickness(0, 0, 0, 1);
         Focusable = true;
-        AutomationProperties.SetName(this, $"{account.Name}，5小时剩余{account.FiveHourRemaining:0}%，周剩余{account.WeeklyRemaining:0}%，{account.CacheNotice ?? account.Error}");
+        var error = account.Error?.StartsWith("服务返回其他周期额度", StringComparison.Ordinal) == true ? null : account.Error;
+        var status = account.CacheNotice ?? error ?? (account.IsExpired(now) ? "窗口已到期 · 待刷新" : null);
+        AutomationProperties.SetName(this, $"{account.Name}，5小时剩余{account.FiveHourRemaining:0}%，周剩余{account.WeeklyRemaining:0}%，{status}");
         var stack = new StackPanel();
         var title = new Grid();
         title.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
@@ -33,9 +38,40 @@ public sealed class AccountRow : Border
         title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         title.Children.Add(new TextBlock { Text = $"{index:00}", FontSize = 13, Foreground = Resource("Muted"), VerticalAlignment = VerticalAlignment.Center });
         var name = new TextBlock { Text = account.Name, FontSize = 16, FontWeight = FontWeights.SemiBold,
-            TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = account.Name, Margin = new Thickness(0, 0, 8, 0) };
-        Grid.SetColumn(name, 1);
-        title.Children.Add(name);
+            TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = account.Name,
+            Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+        var identity = new DockPanel { HorizontalAlignment = HorizontalAlignment.Left };
+        if (status is not null)
+        {
+            var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var indicator = new Border { Name = "QuotaStatus", Child = content, Background = Brushes.Transparent,
+                VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(1, 6, 4, 6),
+                Margin = new Thickness(0, 0, 8, 0), ToolTip = status };
+            if (cacheInterval is { } interval && retryProgress is { } progress)
+            {
+                indicator.ToolTip = $"{status}\n第 {progress.Block}/3 格 · 每格 {interval.TotalSeconds:0} 秒";
+                for (var slot = 0; slot < 3; slot++)
+                {
+                    var bar = new ProgressBar { Width = 11, Height = 4, Maximum = 1, Foreground = Resource("Cycle"),
+                        Margin = new Thickness(0, 0, 3, 0), Focusable = false, IsHitTestVisible = false };
+                    cacheBars.Add(bar);
+                    content.Children.Add(bar);
+                }
+                UpdateCacheIndicator(now, interval);
+            }
+            else
+                content.Children.Add(new System.Windows.Shapes.Path { Width = 12, Height = 12, Stretch = Stretch.Uniform,
+                    Data = Geometry.Parse("M 6,1 L 11,10 H 1 Z M 6,4 V 6.5 M 6,8 V 8.25"),
+                    Stroke = Resource(account.CachedAt is not null ? "Cycle" : "Danger"), StrokeThickness = 1.2,
+                    StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+                    IsHitTestVisible = false });
+            AutomationProperties.SetName(indicator, status);
+            DockPanel.SetDock(indicator, Dock.Right);
+            identity.Children.Add(indicator);
+        }
+        identity.Children.Add(name);
+        Grid.SetColumn(identity, 1);
+        title.Children.Add(identity);
         var controls = new Grid();
         var plan = new TextBlock { Text = account.Plan, FontSize = 13, Foreground = Resource("Muted"),
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
@@ -48,6 +84,13 @@ public sealed class AccountRow : Border
         AddMetrics(stack, account, now);
         Child = stack;
         WireActions(plan, index);
+    }
+
+    internal void UpdateCacheIndicator(DateTimeOffset now, TimeSpan interval)
+    {
+        if (retryProgress is null) return;
+        for (var i = 0; i < cacheBars.Count; i++)
+            cacheBars[i].Value = retryProgress.Fraction(i + 1, now, interval);
     }
 
     private static void AddMetrics(StackPanel stack, AccountQuota account, DateTimeOffset now)
@@ -66,10 +109,6 @@ public sealed class AccountRow : Border
             account.WeeklyReset is { } reset ? $"重置 {reset.LocalDateTime:MM/dd HH:mm}" : "周期未知");
         stack.Children.Add(metrics);
         if (account.AdditionalWindows.Count > 0) AddAdditionalMetrics(stack, account, now);
-        if (account.CacheNotice is not null || account.Error is not null || account.IsExpired(now))
-            stack.Children.Add(new TextBlock { Text = account.CacheNotice ?? account.Error ?? "窗口已到期 · 刷新后更新水位",
-                Foreground = Resource(account.CachedAt is not null ? "Cycle" : "Danger"), FontSize = 13, TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(32, 8, 0, 0) });
     }
 
     private static void AddAdditionalMetrics(StackPanel stack, AccountQuota account, DateTimeOffset now)
@@ -94,13 +133,6 @@ public sealed class AccountRow : Border
             AddMetric(metrics, column, "月已过时间", ResetCycleProgress.MonthElapsed(account, now), "Cycle", "按月额度重置周期");
         }
         stack.Children.Add(metrics);
-        if (account.FiveHourRemaining is null && account.WeeklyRemaining is null)
-            stack.Children.Add(new TextBlock { Text = account.CacheNotice ?? account.Error ?? (account.IsExpired(now) ? "窗口已到期 · 待刷新" :
-                account.AdditionalWindows.Any(window => window.IsMonthly) ? "月额度独立计入 m 水位" :
-                WaterColumns.HasMonth(account) ? "月窗口未知" : "实际周期额度 · 不计入5h/7天水位"),
-                Foreground = Resource(account.CachedAt is not null ? "Cycle" :
-                    account.Error is not null || account.IsExpired(now) ? "Danger" : "Muted"),
-                FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(32, 8, 0, 0) });
     }
 
     private void WireActions(TextBlock plan, int index)

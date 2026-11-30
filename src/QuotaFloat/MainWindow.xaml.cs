@@ -105,10 +105,10 @@ public partial class MainWindow : Window
         };
         refreshTimer.Interval = TimeSpan.FromSeconds(settings.RefreshSeconds);
         refreshTimer.Tick += async (_, _) => await Task.WhenAll(LoadFastStatusAsync(),
-            session.AutoRefreshPaused ? Task.CompletedTask : session.RefreshAsync());
+            session.AutoRefreshPaused ? Task.CompletedTask : session.RefreshAsync(scheduled: true));
         trafficTimer.Interval = traffic.PollInterval;
         trafficTimer.Tick += async (_, _) => await traffic.RefreshAsync();
-        trafficDisplayTimer.Tick += (_, _) => UpdateTraffic();
+        trafficDisplayTimer.Tick += (_, _) => { UpdateTraffic(); details.UpdateCacheIndicators(DateTimeOffset.Now); };
         clockTimer.Tick += (_, _) => UpdateViews();
         refreshTimer.Start();
         trafficTimer.Start();
@@ -170,7 +170,7 @@ public partial class MainWindow : Window
         Gauge.Update(DisplayAccounts, label, now, session.Error is not null, !settings.ReducedMotion);
         details.Update(DisplayAccounts, settings.UseDemo, settings.AlwaysOnTop, pinned,
             session.Error, session.Loading, session.UpdatedAt, settings.UseLocalAuth && !settings.UseDemo, settings.QuotaDisplay,
-            windowTopmost: menuHasPriority ? false : null);
+            windowTopmost: menuHasPriority ? false : null, cacheInterval: TimeSpan.FromSeconds(settings.RefreshSeconds));
         details.Topmost = EffectiveTopmost;
         tray.Text = $"Codex 额度浮窗 · {label}";
         if (peek.IsVisible) UpdatePeek();

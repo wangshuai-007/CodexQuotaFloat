@@ -43,8 +43,35 @@ public static class PreviewHarness
             details.Close();
         }
         var three = await new DemoQuotaSource().ReadAsync(default);
+        var cachePreview = new DetailWindow();
+        cachePreview.Update(three, false, false, false, null, false, now);
+        Assert(cachePreview.NoticeBox.Visibility == Visibility.Collapsed, "额度正常时不显示顶部说明条", report);
+        SaveScene(cachePreview, three, "preview-cpa-normal.png", output, null);
+        var cached = three.Select((account, index) => index == 0 ? account with
+        {
+            CachedAt = now.AddMinutes(-2), TransientFailure = "CPA HTTP 502",
+            RetryProgress = new(2, now.AddSeconds(-30))
+        } : index == 2 ? account with
+        {
+            FiveHourRemaining = null, WeeklyRemaining = null, FiveHourReset = null, WeeklyReset = null,
+            Error = "CPA HTTP 503"
+        } : account).ToArray();
+        cachePreview.Update(cached, false, false, false, null, false, now, cacheInterval: TimeSpan.FromMinutes(1));
+        Assert(cachePreview.NoticeBox.Visibility == Visibility.Collapsed, "缓存状态不显示顶部提示条", report);
+        var cacheRows = cachePreview.Rows.Children.OfType<AccountRow>().ToArray();
+        var active = (Border?)LogicalTreeHelper.FindLogicalNode(cacheRows[0], "QuotaStatus");
+        var missing = (Border?)LogicalTreeHelper.FindLogicalNode(cacheRows[2], "QuotaStatus");
+        Assert(LogicalTreeHelper.FindLogicalNode(cacheRows[1], "QuotaStatus") is null, "正常账号不占用状态标记位置", report);
+        Assert(active?.Child is StackPanel bars && bars.Children.OfType<ProgressBar>().Count() == 3 &&
+            active.Background == Brushes.Transparent && active.ToolTip is string cause && cause.Contains("CPA HTTP 502") &&
+            cause.Contains("沿用"), "沿用缓存时显示三格，悬停区可命中并提供原因和取样时间", report);
+        Assert(missing?.Child is StackPanel icon && icon.Children[0] is System.Windows.Shapes.Path &&
+            Equals(missing.ToolTip, "CPA HTTP 503"), "无缓存错误只显示警示图标，原因仅在悬停提示", report);
+        SaveScene(cachePreview, cached, "preview-cache-blocks.png", output, null);
+        cachePreview.Close();
         var errorWindow = new DetailWindow();
         errorWindow.Update(three, false, false, false, "无法连接 CPA · 请检查地址和网络", false, now);
+        Assert(errorWindow.NoticeBox.Visibility == Visibility.Visible, "全局连接失败仍显示顶部提示条", report);
         SaveScene(errorWindow, three, "preview-error.png", output, "连接失败");
         errorWindow.Close();
         var loadingWindow = new DetailWindow();

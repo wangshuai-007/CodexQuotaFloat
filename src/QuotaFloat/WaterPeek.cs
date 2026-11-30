@@ -33,7 +33,7 @@ public sealed partial class AccountPeekWindow
         body.Children.Add(new TextBlock { Text = cycle is { } elapsed ? $"边框时间进度 {elapsed:0}% · 周/月周期等权平均" : "边框时间进度未知",
             FontSize = 11, Foreground = Resource("Cycle"), TextWrapping = TextWrapping.Wrap });
         body.Children.Add(new TextBlock { Text = error ?? (values.Any(account => account.CachedAt is not null)
-            ? "部分账号沿用超时前的额度 · 取样时间见账号详情"
+            ? "部分账号显示上次取样 · 时间见账号详情"
             : "各周期独立汇总 · 不计入失效或未知窗口"),
             FontSize = 11, Foreground = Resource(error is null ? "Muted" : "Danger"),
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });

@@ -60,7 +60,7 @@ public sealed class QuotaSession : IDisposable
     internal void ResetAfterResume() => ResetRequests();
 
     /// <summary>读取所选数据源；错误保留旧快照并明确标注，鉴权失败暂停定时刷新。</summary>
-    public async Task RefreshAsync()
+    public async Task RefreshAsync(bool scheduled = false)
     {
         if (Loading) return;
         var current = version;
@@ -76,7 +76,7 @@ public sealed class QuotaSession : IDisposable
             var items = await active.ReadAsync(token);
             if (current != version) return;
             var now = DateTimeOffset.Now;
-            Accounts = active is CpaQuotaSource ? ApplyCpaCache(items, now) : items;
+            Accounts = active is CpaQuotaSource ? ApplyCpaCache(items, now, scheduled) : items;
             UpdatedAt = now;
             AutoRefreshPaused = false;
         }
@@ -86,6 +86,14 @@ public sealed class QuotaSession : IDisposable
         {
             if (current != version) return;
             Error = settings.UseLocalAuth && !settings.UseDemo ? LocalCodexQuotaSource.SafeError(error) : CpaQuotaSource.SafeError(error);
+            if (source is CpaQuotaSource && Accounts.Count > 0 &&
+                (error is OperationCanceledException or TimeoutException ||
+                 error is HttpRequestException { StatusCode: { } status } && CpaQuotaSource.IsTransientGatewayError((int)status)))
+            {
+                var now = DateTimeOffset.Now;
+                var failure = error is HttpRequestException { StatusCode: { } code } ? $"CPA HTTP {(int)code}" : "请求超时";
+                Accounts = Accounts.Select(account => AccountWithFailedRefresh(account, failure, now, scheduled)).ToArray();
+            }
             AutoRefreshPaused = error is ArgumentException || settings.UseLocalAuth && error is FormatException ||
                 error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden };
         }
@@ -95,7 +103,17 @@ public sealed class QuotaSession : IDisposable
         }
     }
 
-    private IReadOnlyList<AccountQuota> ApplyCpaCache(IReadOnlyList<AccountQuota> items, DateTimeOffset now)
+    private AccountQuota AccountWithFailedRefresh(AccountQuota account, string failure, DateTimeOffset now, bool scheduled)
+    {
+        if (!quotaCache.TryGetValue(account.Id, out var sample)) return account;
+        var failed = new AccountQuota(account.Id, account.Name, account.Plan, null, null, null, null, failure)
+            { TransientFailure = failure };
+        var retained = QuotaRetention.UseCached(failed, sample, now);
+        return retained with { RetryProgress = QuotaRetryProgress.Record(account.RetryProgress,
+            retained.CachedAt is not null, scheduled, now) };
+    }
+
+    private IReadOnlyList<AccountQuota> ApplyCpaCache(IReadOnlyList<AccountQuota> items, DateTimeOffset now, bool scheduled)
     {
         var endpoint = CpaQuotaSource.ValidateUrl(settings.ManagementUrl).AbsoluteUri;
         if (cacheSource != endpoint)
@@ -104,6 +122,8 @@ public sealed class QuotaSession : IDisposable
             quotaCache = persistQuotaCache ? QuotaCacheStore.Load(endpoint) : new(StringComparer.Ordinal);
         }
         var next = new Dictionary<string, QuotaSample>(StringComparer.Ordinal);
+        var previous = Accounts.Where(account => account.RetryProgress is not null)
+            .ToDictionary(account => account.Id, account => account.RetryProgress, StringComparer.Ordinal);
         var accounts = items.Select(account =>
         {
             if (account.Error is null && account.Id.Length > 0)
@@ -111,10 +131,11 @@ public sealed class QuotaSession : IDisposable
                 next[account.Id] = QuotaSample.Capture(account, now);
                 return account;
             }
-            if (!account.TimedOut || !quotaCache.TryGetValue(account.Id, out var sample)) return account;
+            if (account.TransientFailure is null || !quotaCache.TryGetValue(account.Id, out var sample)) return account;
             var retained = QuotaRetention.UseCached(account, sample, now);
             if (retained.CachedAt is not null) next[account.Id] = sample;
-            return retained;
+            return retained with { RetryProgress = QuotaRetryProgress.Record(previous.GetValueOrDefault(account.Id),
+                retained.CachedAt is not null, scheduled, now) };
         }).ToArray();
         if (persistQuotaCache && (next.Count != quotaCache.Count || next.Any(entry =>
             !quotaCache.TryGetValue(entry.Key, out var old) || !ReferenceEquals(old, entry.Value))))

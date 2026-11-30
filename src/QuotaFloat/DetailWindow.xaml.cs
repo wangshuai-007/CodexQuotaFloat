@@ -14,6 +14,7 @@ public partial class DetailWindow : Window
     private bool updating;
     private DateTimeOffset now;
     private bool sorting;
+    private TimeSpan? cacheInterval;
     public event Action<string, int>? OrderRequested;
     public event Action? RefreshRequested;
     public event Action? SettingsRequested;
@@ -32,9 +33,10 @@ public partial class DetailWindow : Window
     /// <summary>刷新信息与错误提示，不覆盖分页位置。mode：0=5小时；1=7天；2=左5小时、右7天。</summary>
     public void Update(IReadOnlyList<AccountQuota> values, bool demo, bool topmost, bool pinned,
         string? error, bool loading, DateTimeOffset? refreshed, bool local = false,
-        QuotaDisplayMode mode = QuotaDisplayMode.FiveHour, bool? windowTopmost = null)
+        QuotaDisplayMode mode = QuotaDisplayMode.FiveHour, bool? windowTopmost = null, TimeSpan? cacheInterval = null)
     {
         accounts = values;
+        this.cacheInterval = demo || local ? null : cacheInterval;
         now = DateTimeOffset.Now;
         page = Math.Clamp(page, 0, Math.Max(0, (values.Count - 1) / 10));
         var valid = UpdateWaterSummary(values, mode);
@@ -43,10 +45,10 @@ public partial class DetailWindow : Window
         Notice.Text = error is not null ? error + (values.Count > 0 ? "；下方为上次快照，不代表当前额度。" : "") :
             loading ? "正在读取额度，保留上一份数据…" :
             values.Count == 0 ? local ? "暂无本地账号额度；请检查ChatGPT登录及认证文件。" : "暂无 Codex 账号。演示账号数量可在设置中调整；CPA 模式请检查账号是否启用。" :
-            values.Any(account => account.CachedAt is not null) ? "部分账号沿用超时前的额度；查看账号行上的取样时间。" :
+            values.Any(account => account.CachedAt is not null) ? "" :
             valid != values.Count ? "部分账号失败、选定窗口缺失或到期；仅有效窗口计入对应水位。" :
-            demo ? "当前为假数据。百分比参考示例，邮箱已匿名化；重置时间为相对演示时间。" :
-            "只读取额度，不重置、不修改账号；已过时间按各自额度重置周期计算。";
+            demo ? "当前为假数据。百分比参考示例，邮箱已匿名化；重置时间为相对演示时间。" : "";
+        NoticeBox.Visibility = Notice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Notice.Foreground = (System.Windows.Media.Brush)FindResource(error is null ? "Muted" : "Danger");
         RefreshButton.IsEnabled = !loading;
         RefreshButton.Content = loading ? "读取中" : "刷新";
@@ -101,7 +103,7 @@ public partial class DetailWindow : Window
         var visible = QuotaMath.Page(accounts, page);
         for (var i = 0; i < visible.Count; i++)
         {
-            var row = new AccountRow(visible[i], page * 10 + i + 1, now);
+            var row = new AccountRow(visible[i], page * 10 + i + 1, now, cacheInterval);
             row.OrderRequested += destination => OrderRequested?.Invoke(row.AccountId, destination);
             row.SortingChanged += active => sorting = active;
             row.AccountCount = accounts.Count;
@@ -111,6 +113,12 @@ public partial class DetailWindow : Window
         PageLabel.Text = $"{page + 1} / {Math.Max(1, (accounts.Count + 9) / 10)}";
         Previous.IsEnabled = page > 0;
         Next.IsEnabled = (page + 1) * 10 < accounts.Count;
+    }
+
+    internal void UpdateCacheIndicators(DateTimeOffset time)
+    {
+        if (!IsVisible || cacheInterval is not { } interval) return;
+        foreach (var row in Rows.Children.OfType<AccountRow>()) row.UpdateCacheIndicator(time, interval);
     }
 
     /// <summary>仅展示Token/s及最近60秒Token累计；未知不显示为零。</summary>

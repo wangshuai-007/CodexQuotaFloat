@@ -1,6 +1,6 @@
 namespace QuotaFloat.Core;
 
-/// <summary>CPA 单账号超时，只在最后一次成功取样后的三个对应周期内使用其额度。</summary>
+/// <summary>CPA 单账号暂时查询失败时，只在最后一次成功取样后的三个对应周期内使用其额度。</summary>
 public static class QuotaRetention
 {
     internal const int FiveHour = 5 * 3600;
@@ -9,10 +9,10 @@ public static class QuotaRetention
     public static bool WithinLimit(DateTimeOffset captured, DateTimeOffset now, double seconds) =>
         double.IsFinite(seconds) && seconds > 0 && now >= captured && (now - captured).TotalSeconds < 3d * seconds;
 
-    public static AccountQuota UseCached(AccountQuota timeout, QuotaSample? sample, DateTimeOffset now)
+    public static AccountQuota UseCached(AccountQuota failed, QuotaSample? sample, DateTimeOffset now)
     {
-        if (!timeout.TimedOut || sample is null) return timeout;
-        return Trim(timeout with
+        if (failed.TransientFailure is null || sample is null) return failed;
+        return Trim(failed with
         {
             FiveHourRemaining = sample.FiveHourRemaining, WeeklyRemaining = sample.WeeklyRemaining,
             FiveHourReset = sample.FiveHourReset, WeeklyReset = sample.WeeklyReset,
@@ -33,7 +33,8 @@ public static class QuotaRetention
             FiveHourRemaining = five ? account.FiveHourRemaining : null, WeeklyRemaining = week ? account.WeeklyRemaining : null,
             FiveHourReset = five ? account.FiveHourReset : null, WeeklyReset = week ? account.WeeklyReset : null,
             AdditionalWindows = others, CachedAt = any ? captured : null,
-            Error = any ? null : "请求超时 · 旧额度已超出保留期限"
+            RetryProgress = any ? account.RetryProgress : null,
+            Error = any ? null : $"{account.TransientFailure} · 旧额度已超出保留期限"
         };
     }
 
