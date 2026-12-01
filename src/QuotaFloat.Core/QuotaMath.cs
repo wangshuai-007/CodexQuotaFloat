@@ -13,6 +13,7 @@ public sealed record AccountQuota(
     public string? TransientFailure { get; init; }
     public DateTimeOffset? CachedAt { get; init; }
     public QuotaRetryProgress? RetryProgress { get; init; }
+    public IReadOnlyList<QuotaResetCredit> ResetCredits { get; init; } = [];
     public string? CacheNotice => CachedAt is { } captured
         ? $"{TransientFailure} · 沿用 {captured.LocalDateTime:MM/dd HH:mm} 的额度" : null;
 

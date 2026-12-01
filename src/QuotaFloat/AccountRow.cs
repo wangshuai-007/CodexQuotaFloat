@@ -20,7 +20,8 @@ public sealed class AccountRow : Border
     private readonly QuotaRetryProgress? retryProgress;
     internal void ShowActionsForPreview() => actions.Visibility = Visibility.Visible;
     /// <summary>构造可读、可聚焦的额度详情行。</summary>
-    public AccountRow(AccountQuota account, int index, DateTimeOffset now, TimeSpan? cacheInterval = null)
+    public AccountRow(AccountQuota account, int index, DateTimeOffset now, TimeSpan? cacheInterval = null,
+        Action<AccountQuota, QuotaResetCredit>? redeem = null)
     {
         AccountId = account.Id;
         retryProgress = account.RetryProgress;
@@ -69,6 +70,11 @@ public sealed class AccountRow : Border
             DockPanel.SetDock(indicator, Dock.Right);
             identity.Children.Add(indicator);
         }
+        if (ResetCreditMarks.Create(this, account, now, redeem, out var expandedMarks) is { } resetMarks)
+        {
+            DockPanel.SetDock(resetMarks, Dock.Right);
+            identity.Children.Add(resetMarks);
+        }
         identity.Children.Add(name);
         Grid.SetColumn(identity, 1);
         title.Children.Add(identity);
@@ -81,6 +87,7 @@ public sealed class AccountRow : Border
         Grid.SetColumn(controls, 2);
         title.Children.Add(controls);
         stack.Children.Add(title);
+        if (expandedMarks is not null) stack.Children.Add(expandedMarks);
         AddMetrics(stack, account, now);
         Child = stack;
         WireActions(plan, index);

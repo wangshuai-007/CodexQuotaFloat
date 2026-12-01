@@ -5,8 +5,8 @@ using System.Text.Json;
 
 namespace QuotaFloat.Core;
 
-/// <summary>通过 CPA 管理 API 查询已登记 Codex 账号；不下载凭据、不改变账号状态。</summary>
-public sealed class CpaQuotaSource(HttpClient client, string managementUrl, string managementKey) : IQuotaSource
+/// <summary>通过 CPA 查询已登记的 Codex 账号；仅明确请求时使用指定重置卡，不下载凭据。</summary>
+public sealed partial class CpaQuotaSource(HttpClient client, string managementUrl, string managementKey) : IQuotaSource
 {
     /// <summary>验证管理地址；只允许本机HTTP或远端HTTPS，不跟随重定向传送密钥。</summary>
     public static Uri ValidateUrl(string url)
@@ -35,6 +35,9 @@ public sealed class CpaQuotaSource(HttpClient client, string managementUrl, stri
             throw new FormatException("CPA 账号列表包含无效记录。");
         var records = files.EnumerateArray().Where(IsCodex).Where(a => !Flag(a, "disabled"))
             .DistinctBy(a => CpaParser.Text(a, "auth_index") ?? CpaParser.Text(a, "name")).ToArray();
+        var currentIds = records.Select(a => CpaParser.Text(a, "auth_index")).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        foreach (var id in resetSnapshots.Keys)
+            if (!currentIds.Contains(id)) resetSnapshots.TryRemove(id, out _);
         using var concurrency = new SemaphoreSlim(3);
         var tasks = records.Select(async account =>
         {
@@ -76,9 +79,10 @@ public sealed class CpaQuotaSource(HttpClient client, string managementUrl, stri
                 return new AccountQuota(id, name, plan, null, null, null, null, $"额度服务 HTTP {status} · 请检查账号")
                 { TransientFailure = IsTransientGatewayError(status) ? $"额度服务 HTTP {status}" : null };
             if (!result.TryGetProperty("body", out var body)) throw new FormatException("额度响应缺少 body。");
-            if (body.ValueKind != JsonValueKind.String) return CpaParser.Parse(body, id, name, plan);
-            using var usage = JsonDocument.Parse(body.GetString() ?? "{}");
-            return CpaParser.Parse(usage.RootElement, id, name, plan);
+            using var usage = body.ValueKind == JsonValueKind.String ? JsonDocument.Parse(body.GetString() ?? "{}") : null;
+            var usageBody = usage?.RootElement ?? body;
+            var quota = CpaParser.Parse(usageBody, id, name, plan);
+            return quota with { ResetCredits = await ReadResetCreditsAsync(root, modern, id, headers, usageBody, token) };
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {

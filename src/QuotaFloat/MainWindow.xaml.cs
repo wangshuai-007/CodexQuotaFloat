@@ -72,6 +72,7 @@ public partial class MainWindow : Window
     private void WireDetails()
     {
         details.RefreshRequested += async () => await RefreshAll(true);
+        details.ResetRequested += OnResetRequested;
         details.OrderRequested += (id, destination) =>
         {
             settings.AccountOrder = AccountOrdering.Move(session.Accounts, settings.AccountOrder, id, destination).ToList();

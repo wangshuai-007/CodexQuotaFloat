@@ -22,6 +22,7 @@ public sealed class QuotaSession : IDisposable
     public IReadOnlyList<AccountQuota> Accounts { get; private set; } = [];
     public string? Error { get; private set; }
     public bool Loading { get; private set; }
+    internal bool RedeemingReset { get; private set; }
     public bool AutoRefreshPaused { get; private set; }
     public DateTimeOffset? UpdatedAt { get; private set; }
     public event Action? Changed;
@@ -62,7 +63,7 @@ public sealed class QuotaSession : IDisposable
     /// <summary>读取所选数据源；错误保留旧快照并明确标注，鉴权失败暂停定时刷新。</summary>
     public async Task RefreshAsync(bool scheduled = false)
     {
-        if (Loading) return;
+        if (Loading || RedeemingReset) return;
         var current = version;
         var token = requestCancellation.Token;
         Loading = true;
@@ -101,6 +102,23 @@ public sealed class QuotaSession : IDisposable
         {
             if (current == version) { Loading = false; Changed?.Invoke(); }
         }
+    }
+
+    internal async Task<string?> RedeemResetAsync(string accountId, string creditId)
+    {
+        if (Loading || RedeemingReset) return "额度正在同步，请稍后再试。";
+        if (Error is not null || source is not CpaQuotaSource cpa ||
+            !Accounts.Any(account => account.Id == accountId && account.CachedAt is null &&
+                account.ResetCredits.Any(card => card.Id == creditId && card.IsAvailable(DateTimeOffset.Now))))
+            return "该账号的重置卡已不可用，请刷新后再试。";
+        var current = version;
+        RedeemingReset = true;
+        string? result;
+        try { result = await cpa.RedeemResetAsync(accountId, creditId, requestCancellation.Token); }
+        catch (OperationCanceledException) { result = "重置请求已中断，结果未知；请刷新核对。"; }
+        finally { RedeemingReset = false; }
+        if (current == version) await RefreshAsync();
+        return result;
     }
 
     private AccountQuota AccountWithFailedRefresh(AccountQuota account, string failure, DateTimeOffset now, bool scheduled)

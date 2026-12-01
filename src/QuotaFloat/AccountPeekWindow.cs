@@ -41,8 +41,15 @@ public sealed partial class AccountPeekWindow : Window
         Title = "Codex 单账号额度";
         body.Children.Clear();
         AccountId = account?.Id;
-        body.Children.Add(new TextBlock { Text = account?.Name ?? "暂无账号", FontSize = 14,
+        var title = new DockPanel();
+        if (ResetCreditMarks.CreateCountMarks(account, DateTimeOffset.Now) is { } marks)
+        {
+            DockPanel.SetDock(marks, Dock.Right);
+            title.Children.Add(marks);
+        }
+        title.Children.Add(new TextBlock { Text = account?.Name ?? "暂无账号", FontSize = 14, VerticalAlignment = VerticalAlignment.Center,
             FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = account?.Name });
+        body.Children.Add(title);
         body.Children.Add(new TextBlock { Text = $"{account?.Plan ?? "Codex"} · {(demo ? "演示" : local ? "本地Codex" : "CPA")} · {Math.Max(0, index + 1)}/{total}",
             FontSize = 11, Foreground = Resource("Muted"), Margin = new Thickness(0, 3, 0, 9) });
         if (account is not null)

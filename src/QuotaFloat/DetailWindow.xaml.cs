@@ -15,7 +15,9 @@ public partial class DetailWindow : Window
     private DateTimeOffset now;
     private bool sorting;
     private TimeSpan? cacheInterval;
+    private bool canRedeemResets;
     public event Action<string, int>? OrderRequested;
+    internal event Action<AccountQuota, QuotaResetCredit>? ResetRequested;
     public event Action? RefreshRequested;
     public event Action? SettingsRequested;
     public event Action? CollapseRequested;
@@ -37,6 +39,7 @@ public partial class DetailWindow : Window
     {
         accounts = values;
         this.cacheInterval = demo || local ? null : cacheInterval;
+        canRedeemResets = !demo && !local && !loading && error is null;
         now = DateTimeOffset.Now;
         page = Math.Clamp(page, 0, Math.Max(0, (values.Count - 1) / 10));
         var valid = UpdateWaterSummary(values, mode);
@@ -103,7 +106,7 @@ public partial class DetailWindow : Window
         var visible = QuotaMath.Page(accounts, page);
         for (var i = 0; i < visible.Count; i++)
         {
-            var row = new AccountRow(visible[i], page * 10 + i + 1, now, cacheInterval);
+            var row = new AccountRow(visible[i], page * 10 + i + 1, now, cacheInterval, canRedeemResets ? ResetRequested : null);
             row.OrderRequested += destination => OrderRequested?.Invoke(row.AccountId, destination);
             row.SortingChanged += active => sorting = active;
             row.AccountCount = accounts.Count;

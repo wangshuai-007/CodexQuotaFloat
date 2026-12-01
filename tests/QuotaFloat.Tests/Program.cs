@@ -138,6 +138,7 @@ Check("允许远端HTTPS", CpaQuotaSource.ValidateUrl("https://example.com/v8/ma
 passed += await CpaFailureTests.RunAsync();
 passed += await CpaFastTests.RunAsync();
 passed += await QuotaRetentionTests.RunAsync();
+passed += await CpaResetTests.RunAsync();
 passed += ViewportTests.Run();
 passed += WaterDisplayTests.Run();
 passed += SessionHookTests.Run();

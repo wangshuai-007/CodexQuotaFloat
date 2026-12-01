@@ -1,6 +1,7 @@
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using QuotaFloat.Core;
@@ -43,13 +44,23 @@ public static class PreviewHarness
             details.Close();
         }
         var three = await new DemoQuotaSource().ReadAsync(default);
+        three = three.Select((account, i) => i == 0 ? account with
+        {
+            ResetCredits = new[] { 4, 1, 3, 2 }.Select(days => new QuotaResetCredit($"demo-{days}", now.AddDays(days))).ToArray()
+        } : account).ToArray();
+        var normalPreview = new DetailWindow();
+        normalPreview.Update(three, false, false, false, null, false, now);
+        Assert(normalPreview.NoticeBox.Visibility == Visibility.Collapsed, "额度正常时不显示顶部说明条", report);
+        SaveScene(normalPreview, three, "preview-cpa-normal.png", output, null);
+        normalPreview.Close();
         var cachePreview = new DetailWindow();
-        cachePreview.Update(three, false, false, false, null, false, now);
-        Assert(cachePreview.NoticeBox.Visibility == Visibility.Collapsed, "额度正常时不显示顶部说明条", report);
-        SaveScene(cachePreview, three, "preview-cpa-normal.png", output, null);
+        string? selectedCredit = null;
+        cachePreview.ResetRequested += (_, card) => selectedCredit = card.Id;
         var cached = three.Select((account, index) => index == 0 ? account with
         {
             CachedAt = now.AddMinutes(-2), TransientFailure = "CPA HTTP 502",
+            ResetCredits = Enumerable.Range(1, 12).Reverse().Select(days =>
+                new QuotaResetCredit($"demo-{days}", now.AddDays(days).AddHours(1))).ToArray(),
             RetryProgress = new(2, now.AddSeconds(-30))
         } : index == 2 ? account with
         {
@@ -59,6 +70,32 @@ public static class PreviewHarness
         cachePreview.Update(cached, false, false, false, null, false, now, cacheInterval: TimeSpan.FromMinutes(1));
         Assert(cachePreview.NoticeBox.Visibility == Visibility.Collapsed, "缓存状态不显示顶部提示条", report);
         var cacheRows = cachePreview.Rows.Children.OfType<AccountRow>().ToArray();
+        var resetMarks = (WrapPanel)LogicalTreeHelper.FindLogicalNode(cacheRows[0], "ResetCards");
+        var firstMark = (Button)resetMarks.Children[0];
+        var extraMarks = (WrapPanel)LogicalTreeHelper.FindLogicalNode(cacheRows[0], "ExtraResetCards");
+        Assert(resetMarks.Children.OfType<Button>().Count() == 3 && extraMarks.Visibility == Visibility.Collapsed &&
+            resetMarks.Children[3] is TextBlock { Text: "+9" }, "账号行默认显示最早到期的三张卡", report);
+        var nearest = cached[0].ResetCredits[^1];
+        Assert(firstMark.ToolTip is string hint && hint.StartsWith("1天 ", StringComparison.Ordinal) &&
+            hint.EndsWith(ResetCreditMarks.Expiry(nearest), StringComparison.Ordinal) && hint.Count(ch => ch == '\n') == 1,
+            "标记提示只显示本卡倒计时和到期时间", report);
+        resetMarks.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
+        Assert(extraMarks.Visibility == Visibility.Visible && extraMarks.Children.OfType<Button>().Count() == 7 &&
+            extraMarks.Children[7] is TextBlock { Text: "+2" }, "悬停展开至多十张卡", report);
+        ((Button)extraMarks.Children[6]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert(selectedCredit == "demo-10", "展开后的标记可准确选中对应卡", report);
+        SaveScene(cachePreview, cached, "preview-reset-expanded.png", output, null);
+        cacheRows[0].RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseLeaveEvent });
+        Assert(extraMarks.Visibility == Visibility.Collapsed, "移出账号行恢复三张卡", report);
+        var resetPeek = new AccountPeekWindow();
+        resetPeek.Update(three[0], 0, three.Count, false, null, false);
+        Assert(LogicalTreeHelper.FindLogicalNode(resetPeek, "ResetCountMarks") is StackPanel { IsHitTestVisible: false } countMarks &&
+            countMarks.Children.OfType<System.Windows.Shapes.Path>().Count() == 3 &&
+            countMarks.Children[3] is TextBlock { Text: "+1" }, "悬停小窗显示三枚只读标记和超出的张数", report);
+        resetPeek.Update(three[1], 1, three.Count, false, null, false);
+        Assert(LogicalTreeHelper.FindLogicalNode(resetPeek, "ResetCountMarks") is null, "没有可用重置卡时不显示标记", report);
+        resetPeek.Close();
+        HoverPreview.SaveResetCards(three, output);
         var active = (Border?)LogicalTreeHelper.FindLogicalNode(cacheRows[0], "QuotaStatus");
         var missing = (Border?)LogicalTreeHelper.FindLogicalNode(cacheRows[2], "QuotaStatus");
         Assert(LogicalTreeHelper.FindLogicalNode(cacheRows[1], "QuotaStatus") is null, "正常账号不占用状态标记位置", report);

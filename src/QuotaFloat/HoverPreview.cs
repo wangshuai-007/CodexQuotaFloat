@@ -20,6 +20,9 @@ internal static class HoverPreview
         report.Add("通过：十二账号滚动后仅绘制十行，显示第十二账号");
     }
 
+    internal static void SaveResetCards(IReadOnlyList<AccountQuota> accounts, string output) =>
+        Save(accounts, 0, output, "preview-hover-reset-cards.png");
+
     private static void Save(IReadOnlyList<AccountQuota> accounts, int selected, string output, string file)
     {
         var now = DateTimeOffset.Now;
