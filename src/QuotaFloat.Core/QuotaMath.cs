@@ -14,6 +14,14 @@ public sealed record AccountQuota(
     public DateTimeOffset? CachedAt { get; init; }
     public QuotaRetryProgress? RetryProgress { get; init; }
     public IReadOnlyList<QuotaResetCredit> ResetCredits { get; init; } = [];
+    /// <summary>CPA 调度不可用；界面显示有效可用额度为 0%，不改变订阅额度样本。</summary>
+    public bool CpaUnavailable { get; init; }
+    /// <summary>CPA 提供的账号重试时刻，与订阅额度窗口的重置时刻独立。</summary>
+    public DateTimeOffset? CpaRetryAt { get; init; }
+
+    public string CpaRetryLabel(DateTimeOffset now) => CpaRetryAt is not { } retry
+        ? "未提供时间"
+        : retry <= now ? "重试时间已到 · 等待 CPA 确认" : QuotaMath.Countdown(retry, now);
     public string? CacheNotice => CachedAt is { } captured
         ? $"{TransientFailure} · 沿用 {captured.LocalDateTime:MM/dd HH:mm} 的额度" : null;
 

@@ -17,6 +17,10 @@ internal static class CpaResetTests
         var details = 0;
         var redeems = 0;
         var throttle = false;
+        var unavailable = false;
+        var disabled = false;
+        var quotaReads = 0;
+        DateTimeOffset? next_retry_after = now.AddHours(2);
         object Credit(string id, int days, string status = "available") => new
         {
             id, status, expires_at = now.AddDays(days), reset_type = "codex_rate_limits"
@@ -27,12 +31,17 @@ internal static class CpaResetTests
         {
             if (request.Method == HttpMethod.Get)
                 return new HttpResponseMessage(HttpStatusCode.OK)
-                { Content = new StringContent("""{"files":[{"provider":"codex","auth_index":"a","account_id":"workspace"}]}""") };
+                { Content = new StringContent(JsonSerializer.Serialize(new { files = new[] {
+                    new { provider = "codex", auth_index = "a", account_id = "workspace", unavailable, disabled, next_retry_after }
+                } })) };
             using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             var root = json.RootElement;
             var url = root.GetProperty("url").GetString()!;
             if (url.EndsWith("/usage", StringComparison.Ordinal))
+            {
+                quotaReads++;
                 return Response(new { plan_type = "plus", rate_limit_reset_credits = new { available_count = 4 } });
+            }
             Check(request.RequestUri!.AbsolutePath == "/v8/management/requests/api-call" &&
                 root.GetProperty("auth_index").GetString() == "a" &&
                 root.GetProperty("header").GetProperty("ChatGPT-Account-Id").GetString() == "workspace",
@@ -64,6 +73,31 @@ internal static class CpaResetTests
         Check(account.ResetCredits.Count == 4 && account.ResetCredits.All(card => card.Id is null), "明细被限流时只展示不可点击的次数");
         await cpa.ReadAsync(default);
         Check(details == 2, "明细限流不会在每轮额度查询时重试");
+
+        unavailable = true;
+        throttle = false;
+        var quotasBefore = quotaReads;
+        var direct = new CpaQuotaSource(client, "http://localhost:8317/v8/management", "fixture");
+        account = (await direct.ReadAsync(default)).Single();
+        Check(quotaReads == quotasBefore && details == 3 && account.Error == "CPA 标记账号不可用" &&
+            account.FiveHourRemaining is null && account.ResetCredits.FirstOrDefault()?.Id == "one",
+            "CPA 不可用账号跳过普通额度查询，仍读取实际重置卡");
+        Check(account.CpaUnavailable && account.CpaRetryAt == next_retry_after && account.FiveHourReset is null &&
+            account.CpaRetryLabel(now) == "2小时 0分后" && account.CpaRetryLabel(now.AddHours(2)).Contains("等待 CPA 确认"),
+            "CPA 重试时间独立于订阅重置时间，到期不自行恢复");
+        Check(QuotaMath.WindowWaterLevel([account], now, QuotaDisplayMode.FiveHour) is null, "不可用账号的显示零不计入总体水位");
+        await direct.ReadAsync(default);
+        Check(details == 3 && redeems == 1, "不可用账号复用卡明细，不自动兑换");
+        Check(await direct.RedeemResetAsync("a", "one", default) is null && redeems == 2, "可明确兑换不可用账号的已验证重置卡");
+        throttle = true;
+        next_retry_after = DateTimeOffset.MinValue;
+        account = (await direct.ReadAsync(default)).Single();
+        Check(account.ResetCredits.Count == 0 && account.Error?.Contains("暂无法查询重置卡") == true &&
+            await direct.RedeemResetAsync("a", "one", default) is not null && redeems == 2,
+            "不可用账号的明细查询失败时不伪造卡，也不提交兑换");
+        Check(account.CpaRetryAt is null && account.CpaRetryLabel(now) == "未提供时间", "不把 CPA 零值时间当作重试时刻");
+        disabled = true;
+        Check((await direct.ReadAsync(default)).Count == 0 && details == 4, "手动禁用的账号仍不查询卡");
         return passed;
     }
 }

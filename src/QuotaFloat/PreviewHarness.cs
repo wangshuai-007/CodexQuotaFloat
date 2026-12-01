@@ -105,6 +105,27 @@ public static class PreviewHarness
         Assert(missing?.Child is StackPanel icon && icon.Children[0] is System.Windows.Shapes.Path &&
             Equals(missing.ToolTip, "CPA HTTP 503"), "无缓存错误只显示警示图标，原因仅在悬停提示", report);
         SaveScene(cachePreview, cached, "preview-cache-blocks.png", output, null);
+        var unavailable = three[0] with
+        {
+            FiveHourRemaining = null, WeeklyRemaining = null, FiveHourReset = null, WeeklyReset = null,
+            Error = "CPA 标记账号不可用", CpaUnavailable = true, CpaRetryAt = now.AddHours(2).AddMinutes(20)
+        };
+        cachePreview.Update([unavailable], false, false, false, null, false, now);
+        var unavailableRow = cachePreview.Rows.Children.OfType<AccountRow>().Single();
+        var unavailableMarks = (WrapPanel)LogicalTreeHelper.FindLogicalNode(unavailableRow, "ResetCards");
+        ((Button)unavailableMarks.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert(selectedCredit == "demo-1" && LogicalTreeHelper.FindLogicalNode(unavailableRow, "QuotaStatus") is Border
+            { ToolTip: "CPA 标记账号不可用" }, "不可用账号保留警示，仍可选择其重置卡", report);
+        Assert(LogicalTreeHelper.FindLogicalNode(unavailableRow, "CpaRetryStatus") is StackPanel retry &&
+            retry.Children[1] is TextBlock time && time.Text.StartsWith("2小时", StringComparison.Ordinal) &&
+            System.Windows.Automation.AutomationProperties.GetName(unavailableRow).Contains("可用额度 0%"),
+            "不可用账号显示 0% 和独立重试倒计时", report);
+        var unavailablePeek = new AccountPeekWindow();
+        unavailablePeek.Update(unavailable, 0, 1, false, null, false);
+        Assert(LogicalTreeHelper.FindLogicalNode(unavailablePeek, "CpaRetryStatus") is TextBlock peekRetry &&
+            peekRetry.Text.StartsWith("CPA 重试 · 2小时", StringComparison.Ordinal), "单账号悬停窗显示 CPA 重试倒计时", report);
+        unavailablePeek.Close();
+        SaveScene(cachePreview, [unavailable], "preview-reset-unavailable.png", output, null);
         cachePreview.Close();
         var errorWindow = new DetailWindow();
         errorWindow.Update(three, false, false, false, "无法连接 CPA · 请检查地址和网络", false, now);

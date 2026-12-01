@@ -64,6 +64,15 @@ public sealed partial class AccountPeekWindow : Window
     private void AccountMetrics(AccountQuota account, bool stale)
     {
         var now = DateTimeOffset.Now;
+        if (account.CpaUnavailable)
+        {
+            var monthly = WaterColumns.HasMonth(account);
+            Metric(monthly ? "月剩余" : "5h 剩余", 0, monthly ? "Month" : "Five", "CPA 暂不可用");
+            if (!monthly) Metric("周剩余", 0, "Week", "CPA 暂不可用");
+            body.Children.Add(new TextBlock { Name = "CpaRetryStatus", Text = $"CPA 重试 · {account.CpaRetryLabel(now)}",
+                FontSize = 11, Foreground = Resource("Cycle"), TextWrapping = TextWrapping.Wrap });
+            return;
+        }
         if (account.FiveHourRemaining is not null || account.WeeklyRemaining is not null ||
             (account.AdditionalWindows.Count == 0 && !WaterColumns.HasMonth(account)))
         {

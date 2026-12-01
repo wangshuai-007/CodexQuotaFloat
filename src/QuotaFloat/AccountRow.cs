@@ -31,7 +31,9 @@ public sealed class AccountRow : Border
         Focusable = true;
         var error = account.Error?.StartsWith("服务返回其他周期额度", StringComparison.Ordinal) == true ? null : account.Error;
         var status = account.CacheNotice ?? error ?? (account.IsExpired(now) ? "窗口已到期 · 待刷新" : null);
-        AutomationProperties.SetName(this, $"{account.Name}，5小时剩余{account.FiveHourRemaining:0}%，周剩余{account.WeeklyRemaining:0}%，{status}");
+        AutomationProperties.SetName(this, account.CpaUnavailable
+            ? $"{account.Name}，可用额度 0%，{account.CpaRetryLabel(now)}，{status}"
+            : $"{account.Name}，5小时剩余{account.FiveHourRemaining:0}%，周剩余{account.WeeklyRemaining:0}%，{status}");
         var stack = new StackPanel();
         var title = new Grid();
         title.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
@@ -102,6 +104,26 @@ public sealed class AccountRow : Border
 
     private static void AddMetrics(StackPanel stack, AccountQuota account, DateTimeOffset now)
     {
+        if (account.CpaUnavailable)
+        {
+            var unavailable = new Grid { Margin = new Thickness(32, 10, 0, 0) };
+            for (var i = 0; i < 3; i++) unavailable.ColumnDefinitions.Add(new ColumnDefinition());
+            var monthly = WaterColumns.HasMonth(account);
+            AddMetric(unavailable, 0, monthly ? "月剩余" : "5h 剩余", 0, monthly ? "Month" : "Five", "CPA 暂不可用");
+            if (!monthly) AddMetric(unavailable, 1, "周剩余", 0, "Week", "CPA 暂不可用");
+            var retry = new StackPanel { Name = "CpaRetryStatus" };
+            retry.Children.Add(new TextBlock { Text = "CPA 重试", FontSize = 13, Foreground = Resource("Muted") });
+            var label = account.CpaRetryLabel(now);
+            var timestamp = account.CpaRetryAt is { } at ? at.LocalDateTime.ToString("MM/dd HH:mm") : null;
+            retry.Children.Add(new TextBlock { Text = label, FontSize = 13, Foreground = Resource("Cycle"),
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0),
+                ToolTip = timestamp is null ? null : $"CPA 重试时间：{timestamp}" });
+            Grid.SetColumn(retry, monthly ? 1 : 2);
+            if (monthly) Grid.SetColumnSpan(retry, 2);
+            unavailable.Children.Add(retry);
+            stack.Children.Add(unavailable);
+            return;
+        }
         if (account.FiveHourRemaining is null && account.WeeklyRemaining is null &&
             (account.AdditionalWindows.Count > 0 || WaterColumns.HasMonth(account)))
         {

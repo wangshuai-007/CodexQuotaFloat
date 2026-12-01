@@ -12,7 +12,7 @@ public sealed class AboutWindow : Window
     internal static Version CurrentVersion => new(Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0");
     private readonly GitHubUpdates updates = new();
     private readonly CancellationTokenSource cancellation = new();
-    private readonly TextBlock status = new() { Text = "更新来自本项目GitHub正式Release", TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 0) };
     private readonly Button check = new() { Content = "检查更新" };
     private readonly Button install = new() { Content = "下载并安装", IsEnabled = false, Margin = new Thickness(10, 0, 0, 0) };
     private readonly ProgressBar progress = new() { Height = 5, Minimum = 0, Maximum = 100, Margin = new Thickness(0, 12, 0, 12) };
@@ -32,7 +32,11 @@ public sealed class AboutWindow : Window
         var link = new System.Windows.Documents.Hyperlink(new System.Windows.Documents.Run("GitHub · wangshuai-007/CodexQuotaFloat"));
         link.Click += (_, _) => OpenRepository();
         var label = new TextBlock(); label.Inlines.Add(link); body.Children.Add(label);
-        body.Children.Add(new TextBlock { Text = "启动时自动检查正式版，发现更新后通知；不会静默安装。\n安装到当前用户目录，升级保留设置。安装包尚未数字签名。便携版更新将迁移至安装版。", TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 20, 0, 16) });
+        var statusStyle = new Style(typeof(TextBlock));
+        var noStatus = new Trigger { Property = TextBlock.TextProperty, Value = "" };
+        noStatus.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
+        statusStyle.Triggers.Add(noStatus);
+        status.Style = statusStyle;
         body.Children.Add(status); body.Children.Add(progress);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         actions.Children.Add(check); actions.Children.Add(install); body.Children.Add(actions); Content = body;

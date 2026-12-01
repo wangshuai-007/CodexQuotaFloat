@@ -53,8 +53,8 @@ public sealed partial class CpaQuotaSource(HttpClient client, string managementU
         var id = CpaParser.Text(account, "auth_index") ?? "";
         var name = CpaParser.Text(account, "email") ?? CpaParser.Text(account, "name") ?? "未命名账号";
         var plan = CpaParser.Text(account, "plan_type") ?? "Codex";
-        if (id.Length == 0 || Flag(account, "unavailable"))
-            return new(id, name, plan, null, null, null, null, id.Length == 0 ? "缺少 auth_index" : "CPA 标记账号不可用");
+        if (id.Length == 0)
+            return new(id, name, plan, null, null, null, null, "缺少 auth_index");
         try
         {
             var headers = new Dictionary<string, string>
@@ -67,6 +67,17 @@ public sealed partial class CpaQuotaSource(HttpClient client, string managementU
             if (account.TryGetProperty("id_token", out var metadata) && metadata.ValueKind == JsonValueKind.Object)
                 accountId ??= CpaParser.Text(metadata, "chatgpt_account_id");
             if (!string.IsNullOrEmpty(accountId)) headers["ChatGPT-Account-Id"] = accountId;
+            if (Flag(account, "unavailable"))
+            {
+                // CPA 的调度状态不代表该凭据不能走管理代理查询和使用重置卡。
+                var cards = await GetResetDetailsAsync(root, modern, id, headers, null, token);
+                DateTimeOffset? retryAt = account.TryGetProperty("next_retry_after", out var deadline) &&
+                    deadline.ValueKind == JsonValueKind.String && deadline.TryGetDateTimeOffset(out var date) &&
+                    date > DateTimeOffset.MinValue ? date : null;
+                return new AccountQuota(id, name, plan, null, null, null, null, cards is null ?
+                    "CPA 标记账号不可用 · 暂无法查询重置卡" : "CPA 标记账号不可用")
+                    { ResetCredits = cards ?? [], CpaUnavailable = true, CpaRetryAt = retryAt };
+            }
             var request = new { auth_index = id, method = "GET",
                 url = "https://chatgpt.com/backend-api/wham/usage", header = headers };
             using var response = await RequestAsync(root, modern ? "requests/api-call" : "api-call", request, token);

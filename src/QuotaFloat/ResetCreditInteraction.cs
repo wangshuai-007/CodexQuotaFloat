@@ -20,7 +20,10 @@ public partial class MainWindow
             var message = await session.RedeemResetAsync(account.Id, id);
             if (IsLoaded)
                 MessageBox.Show(details.IsVisible ? (Window)details : this, message ?? (session.Error is null ?
-                    "额度已重置，已重新查询额度和重置卡。" : "服务已确认重置，但额度刷新失败；请稍后手动刷新。"),
+                    session.Accounts.Any(item => item.Id == account.Id && item.CpaUnavailable)
+                        ? "额度已重置，但 CPA 仍标记账号不可用。"
+                        : "额度已重置，已重新查询额度和重置卡。"
+                    : "服务已确认重置，但额度刷新失败；请稍后手动刷新。"),
                     "Codex 重置结果", MessageBoxButton.OK, message is null ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
         finally { resetDialogOpen = false; }

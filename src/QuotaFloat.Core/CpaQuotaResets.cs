@@ -14,7 +14,7 @@ public sealed partial class CpaQuotaSource
     private const string ResetUrl = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits";
     private readonly ConcurrentDictionary<string, ResetSnapshot> resetSnapshots = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string Account, string Credit), string> redeemIds = new();
-    private sealed record ResetSnapshot(int Count, DateTimeOffset ReadAt, Dictionary<string, string> Headers,
+    private sealed record ResetSnapshot(int? Count, DateTimeOffset ReadAt, Dictionary<string, string> Headers,
         IReadOnlyList<QuotaResetCredit>? Credits);
 
     private async Task<IReadOnlyList<QuotaResetCredit>> ReadResetCreditsAsync(Uri root, bool modern, string id,
@@ -28,9 +28,17 @@ public sealed partial class CpaQuotaSource
             return [];
         }
         count = Math.Min(count, 1000);
+        var credits = await GetResetDetailsAsync(root, modern, id, headers, count, token);
+        // 明细校验失败时不猜测卡 ID，也不允许使用摘要中的次数。
+        return credits ?? Enumerable.Repeat(new QuotaResetCredit(null, null), count).ToArray();
+    }
+
+    private async Task<IReadOnlyList<QuotaResetCredit>?> GetResetDetailsAsync(Uri root, bool modern,
+        string id, Dictionary<string, string> headers, int? count, CancellationToken token)
+    {
         var now = DateTimeOffset.UtcNow;
         if (!resetSnapshots.TryGetValue(id, out var snapshot) || now - snapshot.ReadAt >= TimeSpan.FromMinutes(1) ||
-            snapshot.Credits is not null && snapshot.Count != count ||
+            snapshot.Credits is not null && count is not null && (snapshot.Count ?? snapshot.Credits.Count) != count ||
             snapshot.Headers.GetValueOrDefault("ChatGPT-Account-Id") != headers.GetValueOrDefault("ChatGPT-Account-Id"))
         {
             IReadOnlyList<QuotaResetCredit>? credits = null;
@@ -39,13 +47,12 @@ public sealed partial class CpaQuotaSource
                 using var detail = await ResetRequestAsync(root, modern, id, headers, null, token);
                 credits = ReadAvailable(detail.RootElement, DateTimeOffset.UtcNow);
             }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { } // 下方显示只读摘要。
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { } // 无可验证的卡明细。
             catch (Exception error) when (error is HttpRequestException or JsonException or FormatException) { }
             snapshot = new(count, DateTimeOffset.UtcNow, headers, credits);
             resetSnapshots[id] = snapshot;
         }
-        // 明细校验失败时不猜测卡 ID，也不允许使用摘要中的次数。
-        return snapshot.Credits ?? Enumerable.Repeat(new QuotaResetCredit(null, null), count).ToArray();
+        return snapshot.Credits;
     }
 
     private static IReadOnlyList<QuotaResetCredit> ReadAvailable(JsonElement body, DateTimeOffset now)
