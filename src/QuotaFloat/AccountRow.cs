@@ -21,7 +21,7 @@ public sealed class AccountRow : Border
     internal void ShowActionsForPreview() => actions.Visibility = Visibility.Visible;
     /// <summary>构造可读、可聚焦的额度详情行。</summary>
     public AccountRow(AccountQuota account, int index, DateTimeOffset now, TimeSpan? cacheInterval = null,
-        Action<AccountQuota, QuotaResetCredit>? redeem = null)
+        Action<AccountQuota, QuotaResetCredit>? redeem = null, Action<AccountQuota>? clearCooldown = null)
     {
         AccountId = account.Id;
         retryProgress = account.RetryProgress;
@@ -90,6 +90,21 @@ public sealed class AccountRow : Border
         title.Children.Add(controls);
         stack.Children.Add(title);
         if (expandedMarks is not null) stack.Children.Add(expandedMarks);
+        if (account.CpaFrozenModels.Count > 0)
+        {
+            var freeze = new DockPanel { Margin = new Thickness(32, 6, 0, 0) };
+            if (clearCooldown is not null)
+            {
+                var button = new Button { Name = "ClearCooldown", Content = "解除冻结", MinHeight = 26,
+                    FontSize = 12, Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(8, 0, 0, 0),
+                    ToolTip = "清除该账号在 CPA 的调度冷却，不消耗重置卡" };
+                button.Click += (_, _) => clearCooldown(account);
+                DockPanel.SetDock(button, Dock.Right);
+                freeze.Children.Add(button);
+            }
+            freeze.Children.Add(CooldownStatus.Create(account, now));
+            stack.Children.Add(freeze);
+        }
         AddMetrics(stack, account, now);
         Child = stack;
         WireActions(plan, index);

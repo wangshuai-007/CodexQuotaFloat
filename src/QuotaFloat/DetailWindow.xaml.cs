@@ -18,6 +18,7 @@ public partial class DetailWindow : Window
     private bool canRedeemResets;
     public event Action<string, int>? OrderRequested;
     internal event Action<AccountQuota, QuotaResetCredit>? ResetRequested;
+    internal event Action<AccountQuota>? ClearCooldownRequested;
     public event Action? RefreshRequested;
     public event Action? SettingsRequested;
     public event Action? CollapseRequested;
@@ -106,7 +107,8 @@ public partial class DetailWindow : Window
         var visible = QuotaMath.Page(accounts, page);
         for (var i = 0; i < visible.Count; i++)
         {
-            var row = new AccountRow(visible[i], page * 10 + i + 1, now, cacheInterval, canRedeemResets ? ResetRequested : null);
+            var row = new AccountRow(visible[i], page * 10 + i + 1, now, cacheInterval, canRedeemResets ? ResetRequested : null,
+                canRedeemResets ? ClearCooldownRequested : null);
             row.OrderRequested += destination => OrderRequested?.Invoke(row.AccountId, destination);
             row.SortingChanged += active => sorting = active;
             row.AccountCount = accounts.Count;

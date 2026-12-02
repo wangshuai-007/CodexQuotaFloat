@@ -53,7 +53,11 @@ public sealed partial class AccountPeekWindow : Window
         body.Children.Add(new TextBlock { Text = $"{account?.Plan ?? "Codex"} · {(demo ? "演示" : local ? "本地Codex" : "CPA")} · {Math.Max(0, index + 1)}/{total}",
             FontSize = 11, Foreground = Resource("Muted"), Margin = new Thickness(0, 3, 0, 9) });
         if (account is not null)
+        {
+            if (account.CpaFrozenModels.Count > 0)
+                body.Children.Add(CooldownStatus.Create(account, DateTimeOffset.Now));
             AccountMetrics(account, error is not null);
+        }
         var warning = error ?? account?.CacheNotice ?? account?.Error ?? (account?.IsExpired(DateTimeOffset.Now) == true ? "窗口到期 · 待刷新" : null);
         body.Children.Add(new TextBlock { Text = warning ?? (loading ? "正在读取额度…" : "上下移动 / 滚轮切换 · 点击浮窗查看全部"),
             FontSize = 11, Foreground = Resource(error is null && account?.CachedAt is not null ? "Cycle" : warning is null || error is null &&

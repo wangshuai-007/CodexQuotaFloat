@@ -23,6 +23,7 @@ public sealed class QuotaSession : IDisposable
     public string? Error { get; private set; }
     public bool Loading { get; private set; }
     internal bool RedeemingReset { get; private set; }
+    internal bool ClearingCooldown { get; private set; }
     public bool AutoRefreshPaused { get; private set; }
     public DateTimeOffset? UpdatedAt { get; private set; }
     public event Action? Changed;
@@ -63,7 +64,7 @@ public sealed class QuotaSession : IDisposable
     /// <summary>读取所选数据源；错误保留旧快照并明确标注，鉴权失败暂停定时刷新。</summary>
     public async Task RefreshAsync(bool scheduled = false)
     {
-        if (Loading || RedeemingReset) return;
+        if (Loading || RedeemingReset || ClearingCooldown) return;
         var current = version;
         var token = requestCancellation.Token;
         Loading = true;
@@ -106,7 +107,7 @@ public sealed class QuotaSession : IDisposable
 
     internal async Task<string?> RedeemResetAsync(string accountId, string creditId)
     {
-        if (Loading || RedeemingReset) return "额度正在同步，请稍后再试。";
+        if (Loading || RedeemingReset || ClearingCooldown) return "额度正在同步，请稍后再试。";
         if (Error is not null || source is not CpaQuotaSource cpa ||
             !Accounts.Any(account => account.Id == accountId && account.CachedAt is null &&
                 account.ResetCredits.Any(card => card.Id == creditId && card.IsAvailable(DateTimeOffset.Now))))
@@ -119,6 +120,28 @@ public sealed class QuotaSession : IDisposable
         finally { RedeemingReset = false; }
         if (current == version) await RefreshAsync();
         return result;
+    }
+
+    internal async Task<string?> ClearCooldownAsync(string accountId)
+    {
+        if (Loading || RedeemingReset || ClearingCooldown) return "额度正在同步，请稍后再试。";
+        if (Error is not null || source is not CpaQuotaSource cpa ||
+            !Accounts.Any(account => account.Id == accountId && account.CpaFrozenModels.Any(model => model.IsActive(DateTimeOffset.Now))))
+            return "账号已无可解除的模型冻结，请刷新核对。";
+        var current = version;
+        ClearingCooldown = true;
+        string? result;
+        try { result = await cpa.ClearCooldownAsync(accountId, requestCancellation.Token); }
+        catch (OperationCanceledException) { return "解除冻结请求已中断，请刷新核对。"; }
+        finally { ClearingCooldown = false; }
+        if (current != version) return "数据来源已切换，请在原 CPA 核对结果。";
+        await RefreshAsync();
+        if (result is not null) return result;
+        if (Error is not null) return "CPA 已接受解除冻结，但刷新失败，请手动核对。";
+        return Accounts.FirstOrDefault(account => account.Id == accountId) is not { } refreshed
+            ? "CPA 已接受解除冻结，但刷新后未找到该账号。"
+            : refreshed.CpaFrozenModels.Count != 0 ? "CPA 仍报告模型冻结，可能已再次进入冷却。"
+            : refreshed.CpaUnavailable ? "模型冻结已解除，但 CPA 仍标记账号不可用。" : null;
     }
 
     private AccountQuota AccountWithFailedRefresh(AccountQuota account, string failure, DateTimeOffset now, bool scheduled)

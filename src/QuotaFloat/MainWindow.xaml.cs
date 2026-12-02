@@ -73,6 +73,7 @@ public partial class MainWindow : Window
     {
         details.RefreshRequested += async () => await RefreshAll(true);
         details.ResetRequested += OnResetRequested;
+        details.ClearCooldownRequested += OnClearCooldownRequested;
         details.OrderRequested += (id, destination) =>
         {
             settings.AccountOrder = AccountOrdering.Move(session.Accounts, settings.AccountOrder, id, destination).ToList();

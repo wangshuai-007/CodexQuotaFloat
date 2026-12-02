@@ -127,6 +127,20 @@ public static class PreviewHarness
         unavailablePeek.Close();
         SaveScene(cachePreview, [unavailable], "preview-reset-unavailable.png", output, null);
         cachePreview.Close();
+        var freezeWindow = new DetailWindow();
+        var frozen = three[0] with { CpaFrozenModels = [new("gpt-frozen", now.AddHours(2))] };
+        string? clearTarget = null;
+        freezeWindow.ClearCooldownRequested += account => clearTarget = account.Id;
+        freezeWindow.Update([frozen, three[1]], false, false, false, null, false, now);
+        var freezeRows = freezeWindow.Rows.Children.OfType<AccountRow>().ToArray();
+        Assert(LogicalTreeHelper.FindLogicalNode(freezeRows[0], "ModelCooldownStatus") is TextBlock
+            { Text: "模型冻结 · gpt-frozen", ToolTip: string modelHint } && modelHint.Contains("小时") &&
+            LogicalTreeHelper.FindLogicalNode(freezeRows[1], "ClearCooldown") is null, "只在冻结账号显示受影响模型和重试时间", report);
+        var clear = (Button)LogicalTreeHelper.FindLogicalNode(freezeRows[0], "ClearCooldown");
+        clear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert(clearTarget == frozen.Id, "解除冻结操作绑定当前账号", report);
+        SaveScene(freezeWindow, [frozen, three[1]], "preview-cpa-model-cooldown.png", output, null);
+        freezeWindow.Close();
         var errorWindow = new DetailWindow();
         errorWindow.Update(three, false, false, false, "无法连接 CPA · 请检查地址和网络", false, now);
         Assert(errorWindow.NoticeBox.Visibility == Visibility.Visible, "全局连接失败仍显示顶部提示条", report);

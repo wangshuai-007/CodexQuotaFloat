@@ -42,13 +42,18 @@ public sealed partial class CpaQuotaSource(HttpClient client, string managementU
         var tasks = records.Select(async account =>
         {
             await concurrency.WaitAsync(cancellationToken);
-            try { return await ReadAccountAsync(root, modern, account, cancellationToken); }
+            try
+            {
+                var frozen = ReadFrozenModels(account, DateTimeOffset.UtcNow);
+                return (await ReadAccountAsync(root, modern, account, frozen.Count > 0, cancellationToken))
+                    with { CpaFrozenModels = frozen };
+            }
             finally { concurrency.Release(); }
         });
         return await Task.WhenAll(tasks);
     }
 
-    private async Task<AccountQuota> ReadAccountAsync(Uri root, bool modern, JsonElement account, CancellationToken token)
+    private async Task<AccountQuota> ReadAccountAsync(Uri root, bool modern, JsonElement account, bool modelsFrozen, CancellationToken token)
     {
         var id = CpaParser.Text(account, "auth_index") ?? "";
         var name = CpaParser.Text(account, "email") ?? CpaParser.Text(account, "name") ?? "未命名账号";
@@ -71,12 +76,10 @@ public sealed partial class CpaQuotaSource(HttpClient client, string managementU
             {
                 // CPA 的调度状态不代表该凭据不能走管理代理查询和使用重置卡。
                 var cards = await GetResetDetailsAsync(root, modern, id, headers, null, token);
-                DateTimeOffset? retryAt = account.TryGetProperty("next_retry_after", out var deadline) &&
-                    deadline.ValueKind == JsonValueKind.String && deadline.TryGetDateTimeOffset(out var date) &&
-                    date > DateTimeOffset.MinValue ? date : null;
-                return new AccountQuota(id, name, plan, null, null, null, null, cards is null ?
-                    "CPA 标记账号不可用 · 暂无法查询重置卡" : "CPA 标记账号不可用")
-                    { ResetCredits = cards ?? [], CpaUnavailable = true, CpaRetryAt = retryAt };
+                var statusText = modelsFrozen ? "CPA 模型冻结 · 账号暂不可用" : "CPA 标记账号不可用";
+                return new AccountQuota(id, name, plan, null, null, null, null,
+                    cards is null ? statusText + " · 暂无法查询重置卡" : statusText)
+                    { ResetCredits = cards ?? [], CpaUnavailable = true, CpaRetryAt = ReadDeadline(account, "next_retry_after") };
             }
             var request = new { auth_index = id, method = "GET",
                 url = "https://chatgpt.com/backend-api/wham/usage", header = headers };

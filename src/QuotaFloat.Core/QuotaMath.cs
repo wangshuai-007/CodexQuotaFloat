@@ -18,6 +18,8 @@ public sealed record AccountQuota(
     public bool CpaUnavailable { get; init; }
     /// <summary>CPA 提供的账号重试时刻，与订阅额度窗口的重置时刻独立。</summary>
     public DateTimeOffset? CpaRetryAt { get; init; }
+    /// <summary>CPA 报告的模型级调度冻结，不代表账号的所有模型都不可用。</summary>
+    public IReadOnlyList<CpaModelCooldown> CpaFrozenModels { get; init; } = [];
 
     public string CpaRetryLabel(DateTimeOffset now) => CpaRetryAt is not { } retry
         ? "未提供时间"

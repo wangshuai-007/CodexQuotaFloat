@@ -95,6 +95,7 @@ Fast 规则作用于同一台 CPA 上匹配 `codex` 协议及 `gpt-*` 的请求�
 - 额度同步 **5–3600秒**，默认60秒；未完成的上一轮查询不重叠。
 - 账号列表默认显示最早到期的三张重置卡，悬停展开至多十张，并可查看每张卡的剩余时间和到期时刻。单账号小窗只显示不可点击的标记。
 - CPA 标记不可用的账号在详情和悬停小窗显示 0% 可用额度，不计入总体水位。CPA 提供重试时间时显示倒计时；账号列表仍可使用查到的重置卡，详见[数据源配置](docs/configuration.md)。
+- CPA 报告模型冻结时，可在账号行查看受影响模型，并手动解除该账号的 CPA 调度冷却。这个操作不消耗重置卡，也不恢复上游额度。
 
 不同CPA版本接口可能不同，详细配置和排错见 [数据源配置](docs/configuration.md)。
 
@@ -134,12 +135,12 @@ Keeper与额度来源独立，可搭配CPA或本地额度。密码仅会话保�
 dotnet run --project "tests/QuotaFloat.Tests/QuotaFloat.Tests.csproj" -c Release
 & "scripts/build-local.ps1"
 & "release/CodexQuotaFloat.exe" --demo
-& "scripts/publish-release.ps1" -Version "1.4.1"
+& "scripts/publish-release.ps1" -Version "1.4.2"
 ```
 
 普通Build后完整输出自动复制到 `release/`。本地构建脚本只结束本项目占用文件的测试程序，构建与哈希校验成功后重启；失败不启动不完整版本。发布打包用独立暂存目录，不覆盖本地测试程序。
 
-生成安装包、两个 ZIP、SHA256 清单和发布说明，位于 `artifacts/github-release/1.4.1/`。自包含发布不裁剪 WPF 运行时，不是单文件 EXE。标签推送在校验与上传成功后自动发布 GitHub Release（正式版设为 Latest，预发布版不设）；手动运行仅生成 Actions 产物，详见 [发布流程](docs/publishing.md)。
+生成安装包、两个 ZIP、SHA256 清单和发布说明，位于 `artifacts/github-release/1.4.2/`。自包含发布不裁剪 WPF 运行时，不是单文件 EXE。标签推送在校验与上传成功后自动发布 GitHub Release（正式版设为 Latest，预发布版不设）；手动运行仅生成 Actions 产物，详见 [发布流程](docs/publishing.md)。
 
 ## 测试与截图
 
