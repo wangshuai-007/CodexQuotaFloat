@@ -37,10 +37,18 @@
    <Border Grid.Row="2" x:Name="NoticeBox" Background="#EAF1ED" CornerRadius="10" Padding="12,9" Margin="0,0,0,12">
     <TextBlock x:Name="Notice" TextWrapping="Wrap" FontSize="13" Foreground="{StaticResource Muted}"/>
    </Border>
-   <ScrollViewer Grid.Row="3" x:Name="RowScroller" MaxHeight="450" VerticalScrollBarVisibility="Auto"
+   <DockPanel Grid.Row="3">
+    <CheckBox x:Name="PrioritySort" DockPanel.Dock="Top" HorizontalAlignment="Right"
+     Content="按 CPA 优先级排序" FontSize="12" Margin="0,0,0,8" Visibility="Collapsed"
+     ToolTip="数值越大越优先；开启后移动账号会写回 CPA"
+     Checked="PrioritySortChanged" Unchecked="PrioritySortChanged"/>
+    <TextBlock x:Name="PriorityFeedback" DockPanel.Dock="Top" FontSize="12" TextWrapping="Wrap"
+     Foreground="{StaticResource Danger}" Margin="0,0,0,8" Visibility="Collapsed"/>
+   <ScrollViewer x:Name="RowScroller" MaxHeight="450" VerticalScrollBarVisibility="Auto"
     HorizontalScrollBarVisibility="Disabled" CanContentScroll="False">
     <StackPanel x:Name="Rows"/>
    </ScrollViewer>
+   </DockPanel>
    <Grid Grid.Row="4" Margin="0,14,0,12">
     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

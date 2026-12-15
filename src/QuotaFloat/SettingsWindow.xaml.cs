@@ -36,6 +36,18 @@ public partial class SettingsWindow : Window
         QuotaDisplayOption.SelectedIndex = Enum.IsDefined(current.QuotaDisplay) ? (int)current.QuotaDisplay : 0;
         DemoCountOption.Text = current.DemoCount.ToString();
         UrlOption.Text = current.ManagementUrl;
+        FastTimerOption.IsChecked = current.FastAutoOffAt.HasValue;
+        var scheduled = current.FastAutoOffAt?.LocalDateTime ?? DateTime.Now.AddHours(1);
+        FastDateOption.SelectedDate = scheduled.Date;
+        FastHourOption.ItemsSource = Enumerable.Range(0, 24).Select(n => n.ToString("D2")).ToArray();
+        FastMinuteOption.ItemsSource = Enumerable.Range(0, 60).Select(n => n.ToString("D2")).ToArray();
+        FastHourOption.SelectedIndex = scheduled.Hour;
+        FastMinuteOption.SelectedIndex = scheduled.Minute;
+        UrlOption.TextChanged += (_, _) =>
+        {
+            if (UrlOption.Text.Trim().TrimEnd('/') != current.ManagementUrl.TrimEnd('/')) FastTimerOption.IsChecked = false;
+            UpdateFastSection();
+        };
         KeyOption.Password = ManagementKey;
         IntervalOption.Text = current.RefreshSeconds.ToString();
         TrafficUrlOption.Text = current.TrafficSnapshotUrl;
@@ -59,6 +71,7 @@ public partial class SettingsWindow : Window
         LocalAuthSection.Visibility = local ? Visibility.Visible : Visibility.Collapsed;
         DemoSection.Visibility = SourceOption.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
         CpaSection.Visibility = local ? Visibility.Collapsed : Visibility.Visible;
+        UpdateFastSection();
         TrafficSection.Visibility = SourceOption.SelectedIndex == 0 ? Visibility.Collapsed : Visibility.Visible;
         UrlOption.IsEnabled = real;
         KeyOption.IsEnabled = real;
@@ -66,6 +79,10 @@ public partial class SettingsWindow : Window
         DemoCountOption.IsEnabled = SourceOption.SelectedIndex == 0;
         UpdateTrafficOptions();
     }
+
+    private void UpdateFastSection() => FastSection.Visibility = SourceOption.SelectedIndex == 1 &&
+        UrlOption.Text.Trim().TrimEnd('/').EndsWith("/v8/management", StringComparison.OrdinalIgnoreCase)
+        ? Visibility.Visible : Visibility.Collapsed;
 
     private void KeeperChanged(object sender, RoutedEventArgs e) => UpdateTrafficOptions();
 
@@ -82,6 +99,19 @@ public partial class SettingsWindow : Window
         var dialog = new Microsoft.Win32.OpenFileDialog { Title = "选择本地Codex认证文件",
             Filter = "JSON认证文件 (*.json)|*.json", CheckFileExists = true, Multiselect = false };
         if (dialog.ShowDialog(this) == true) LocalAuthOption.Text = dialog.FileName;
+    }
+
+    internal bool TryFastDeadline(DateTimeOffset now, out DateTimeOffset? deadline)
+    {
+        deadline = null;
+        if (FastTimerOption.IsChecked != true) return true;
+        if (FastDateOption.SelectedDate is not { } date || FastHourOption.SelectedIndex < 0 ||
+            FastMinuteOption.SelectedIndex < 0) return false;
+        var local = DateTime.SpecifyKind(date.Date, DateTimeKind.Unspecified)
+            .AddHours(FastHourOption.SelectedIndex).AddMinutes(FastMinuteOption.SelectedIndex);
+        if (TimeZoneInfo.Local.IsInvalidTime(local)) return false;
+        deadline = new DateTimeOffset(local);
+        return deadline > now;
     }
 
     private async void SaveClicked(object sender, RoutedEventArgs e)
@@ -108,6 +138,10 @@ public partial class SettingsWindow : Window
         {
             if (!ValidateCpa(keeper)) return;
         }
+        var url = UrlOption.Text.Trim().TrimEnd('/');
+        var deadline = url == Result.ManagementUrl.TrimEnd('/') ? Result.FastAutoOffAt : null;
+        if (FastSection.Visibility == Visibility.Visible && !TryFastDeadline(DateTimeOffset.Now, out deadline))
+        { ValidationError.Text = "请选择晚于当前时间的有效日期和时刻，或取消定时关闭。"; FastDateOption.Focus(); return; }
         var next = new AppSettings
         {
             UseDemo = demo, UseLocalAuth = local, LocalAuthPath = LocalAuthOption.Text.Trim(),
@@ -116,8 +150,10 @@ public partial class SettingsWindow : Window
             FollowOffsetX = Result.FollowOffsetX, FollowOffsetY = Result.FollowOffsetY,
             DockToEdge = DockOption.IsChecked == true, ReducedMotion = MotionOption.IsChecked == true,
             QuotaDisplay = (QuotaDisplayMode)Math.Clamp(QuotaDisplayOption.SelectedIndex, 0, 2),
-            DemoCount = count, RefreshSeconds = interval, ManagementUrl = UrlOption.Text.Trim().TrimEnd('/'),
+            DemoCount = count, RefreshSeconds = interval, ManagementUrl = url,
+            FastAutoOffAt = deadline,
             TrafficSnapshotUrl = TrafficUrlOption.Text.Trim(), AccountOrder = Result.AccountOrder.ToList(),
+            SortAccountsByCpaPriority = Result.SortAccountsByCpaPriority,
             UseKeeper = keeper, KeeperUrl = KeeperUrlOption.Text.Trim(), KeeperPassword = KeeperPasswordOption.Password,
             AllowKeeperLanHttp = KeeperHttpOption.IsChecked == true,
             Left = Result.Left, Top = Result.Top

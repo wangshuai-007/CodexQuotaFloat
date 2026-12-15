@@ -19,6 +19,8 @@ public partial class DetailWindow : Window
     public event Action<string, int>? OrderRequested;
     internal event Action<AccountQuota, QuotaResetCredit>? ResetRequested;
     internal event Action<AccountQuota>? ClearCooldownRequested;
+    internal event Action<AccountQuota, int>? EditPriorityRequested;
+    internal event Action<bool>? PrioritySortRequested;
     public event Action? RefreshRequested;
     public event Action? SettingsRequested;
     public event Action? CollapseRequested;
@@ -36,9 +38,10 @@ public partial class DetailWindow : Window
     /// <summary>刷新信息与错误提示，不覆盖分页位置。mode：0=5小时；1=7天；2=左5小时、右7天。</summary>
     public void Update(IReadOnlyList<AccountQuota> values, bool demo, bool topmost, bool pinned,
         string? error, bool loading, DateTimeOffset? refreshed, bool local = false,
-        QuotaDisplayMode mode = QuotaDisplayMode.FiveHour, bool? windowTopmost = null, TimeSpan? cacheInterval = null)
+        QuotaDisplayMode mode = QuotaDisplayMode.FiveHour, bool? windowTopmost = null, TimeSpan? cacheInterval = null,
+        bool sortByPriority = false, bool writingPriority = false)
     {
-        accounts = values;
+        accounts = sortByPriority ? CpaPriority.Sort(values) : values;
         this.cacheInterval = demo || local ? null : cacheInterval;
         canRedeemResets = !demo && !local && !loading && error is null;
         now = DateTimeOffset.Now;
@@ -47,6 +50,7 @@ public partial class DetailWindow : Window
         SourceLabel.Text = $"{(demo ? "演示数据 · 未连接 CPA" : local ? "本地Codex认证 · 直接查询" : "CPA 管理额度")}   /   " +
             (refreshed is { } time ? $"更新于 {time.LocalDateTime:HH:mm:ss}" : "尚未更新");
         Notice.Text = error is not null ? error + (values.Count > 0 ? "；下方为上次快照，不代表当前额度。" : "") :
+            writingPriority ? "正在保存 CPA 优先级…" :
             loading ? "正在读取额度，保留上一份数据…" :
             values.Count == 0 ? local ? "暂无本地账号额度；请检查ChatGPT登录及认证文件。" : "暂无 Codex 账号。演示账号数量可在设置中调整；CPA 模式请检查账号是否启用。" :
             values.Any(account => account.CachedAt is not null) ? "" :
@@ -55,9 +59,13 @@ public partial class DetailWindow : Window
         NoticeBox.Visibility = Notice.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         Notice.Foreground = (System.Windows.Media.Brush)FindResource(error is null ? "Muted" : "Danger");
         RefreshButton.IsEnabled = !loading;
-        RefreshButton.Content = loading ? "读取中" : "刷新";
+        RefreshButton.Content = writingPriority ? "保存中" : loading ? "读取中" : "刷新";
         Topmost = windowTopmost ?? topmost;
         updating = true;
+        PrioritySort.Visibility = !demo && !local && values.Any(account => account.CpaPriority is not null)
+            ? Visibility.Visible : Visibility.Collapsed;
+        PrioritySort.IsChecked = sortByPriority;
+        PrioritySort.IsEnabled = !writingPriority;
         TopmostToggle.IsChecked = topmost;
         PinDetails.IsChecked = pinned;
         updating = false;
@@ -105,10 +113,15 @@ public partial class DetailWindow : Window
         var focused = Rows.Children.OfType<AccountRow>().FirstOrDefault(row => row.IsKeyboardFocusWithin)?.AccountId;
         Rows.Children.Clear();
         var visible = QuotaMath.Page(accounts, page);
+        var prioritySort = PrioritySort.IsChecked == true;
+        var ties = prioritySort ? accounts.Where(account => account.CpaPriority.HasValue)
+            .GroupBy(account => account.CpaPriority!.Value).Where(group => group.Skip(1).Any())
+            .Select(group => group.Key).ToHashSet() : [];
         for (var i = 0; i < visible.Count; i++)
         {
             var row = new AccountRow(visible[i], page * 10 + i + 1, now, cacheInterval, canRedeemResets ? ResetRequested : null,
-                canRedeemResets ? ClearCooldownRequested : null);
+                canRedeemResets ? ClearCooldownRequested : null, canRedeemResets ? EditPriorityRequested : null,
+                prioritySort, visible[i].CpaPriority is { } priority && ties.Contains(priority));
             row.OrderRequested += destination => OrderRequested?.Invoke(row.AccountId, destination);
             row.SortingChanged += active => sorting = active;
             row.AccountCount = accounts.Count;
@@ -126,6 +139,12 @@ public partial class DetailWindow : Window
         foreach (var row in Rows.Children.OfType<AccountRow>()) row.UpdateCacheIndicator(time, interval);
     }
 
+    internal void SetPriorityFeedback(string? message)
+    {
+        PriorityFeedback.Text = message ?? "";
+        PriorityFeedback.Visibility = message is null ? Visibility.Collapsed : Visibility.Visible;
+    }
+
     /// <summary>仅展示Token/s及最近60秒Token累计；未知不显示为零。</summary>
     public void SetTraffic(TrafficSnapshot value, bool demo)
     {
@@ -137,6 +156,10 @@ public partial class DetailWindow : Window
     }
 
     private void PinChanged(object sender, RoutedEventArgs e) { if (!updating) PinRequested?.Invoke(PinDetails.IsChecked == true); }
+    private void PrioritySortChanged(object sender, RoutedEventArgs e)
+    {
+        if (!updating) PrioritySortRequested?.Invoke(PrioritySort.IsChecked == true);
+    }
     private void TopmostChanged(object sender, RoutedEventArgs e) { if (!updating) TopmostRequested?.Invoke(TopmostToggle.IsChecked == true); }
     private void RefreshClicked(object sender, RoutedEventArgs e) => RefreshRequested?.Invoke();
     private void SettingsClicked(object sender, RoutedEventArgs e) => SettingsRequested?.Invoke();

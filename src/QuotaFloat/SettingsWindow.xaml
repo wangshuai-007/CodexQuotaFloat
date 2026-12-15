@@ -48,6 +48,21 @@
   <PasswordBox x:Name="KeyOption"/>
   <TextBlock Text="也可通过 CPA_MANAGEMENT_KEY 环境变量提供。只查询额度，不重置账号；远端地址必须使用 HTTPS。" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="13" Margin="0,8,0,0"/>
   </StackPanel>
+  <StackPanel x:Name="FastSection" Visibility="Collapsed" Margin="0,16,0,0">
+   <StackPanel Orientation="Horizontal">
+    <CheckBox x:Name="FastTimerOption" Content="定时关闭 Fast" VerticalAlignment="Center" Margin="0"/>
+    <StackPanel Orientation="Horizontal" Margin="16,0,0,0" IsEnabled="{Binding IsChecked, ElementName=FastTimerOption}">
+     <DatePicker x:Name="FastDateOption" Width="154" Height="34" FontSize="14" VerticalContentAlignment="Center"
+                 Language="zh-CN" AutomationProperties.Name="Fast 关闭日期"/>
+     <ComboBox x:Name="FastHourOption" Width="62" Height="34" Margin="10,0,0,0" VerticalContentAlignment="Center"
+               MaxDropDownHeight="230" AutomationProperties.Name="Fast 关闭小时"/>
+     <TextBlock Text=":" Margin="5,0" VerticalAlignment="Center"/>
+     <ComboBox x:Name="FastMinuteOption" Width="62" Height="34" VerticalContentAlignment="Center"
+               MaxDropDownHeight="230" AutomationProperties.Name="Fast 关闭分钟"/>
+    </StackPanel>
+   </StackPanel>
+   <TextBlock Text="按本机时间执行一次。若到时浮窗未运行，下次启动时关闭 Fast。" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,5,0,0"/>
+  </StackPanel>
   <TextBlock Text="额度同步间隔（5–3600秒，不影响流量取数）" Margin="0,16,0,6" FontSize="14"/>
   <TextBox x:Name="IntervalOption"/>
   <StackPanel x:Name="TrafficSection">

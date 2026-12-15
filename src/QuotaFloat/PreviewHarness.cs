@@ -46,7 +46,7 @@ public static class PreviewHarness
         var three = await new DemoQuotaSource().ReadAsync(default);
         three = three.Select((account, i) => i == 0 ? account with
         {
-            ResetCredits = new[] { 4, 1, 3, 2 }.Select(days => new QuotaResetCredit($"demo-{days}", now.AddDays(days))).ToArray()
+            ResetCredits = new[] { 10, 8, 1, 4 }.Select(days => new QuotaResetCredit($"demo-{days}", now.AddDays(days))).ToArray()
         } : account).ToArray();
         var normalPreview = new DetailWindow();
         normalPreview.Update(three, false, false, false, null, false, now);
@@ -82,6 +82,11 @@ public static class PreviewHarness
         resetMarks.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice, 0) { RoutedEvent = Mouse.MouseEnterEvent });
         Assert(extraMarks.Visibility == Visibility.Visible && extraMarks.Children.OfType<Button>().Count() == 7 &&
             extraMarks.Children[7] is TextBlock { Text: "+2" }, "悬停展开至多十张卡", report);
+        bool UsesColor(object glyph, string key) => glyph is System.Windows.Shapes.Path icon &&
+            Equals(icon.Stroke, Application.Current.FindResource(key));
+        Assert(UsesColor(firstMark.Content, "Danger") &&
+            UsesColor(((Button)resetMarks.Children[2]).Content, "Cycle") &&
+            UsesColor(((Button)extraMarks.Children[3]).Content, "Week"), "列表的默认和展开重置标记按剩余时间着色", report);
         ((Button)extraMarks.Children[6]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Assert(selectedCredit == "demo-10", "展开后的标记可准确选中对应卡", report);
         SaveScene(cachePreview, cached, "preview-reset-expanded.png", output, null);
@@ -91,7 +96,15 @@ public static class PreviewHarness
         resetPeek.Update(three[0], 0, three.Count, false, null, false);
         Assert(LogicalTreeHelper.FindLogicalNode(resetPeek, "ResetCountMarks") is StackPanel { IsHitTestVisible: false } countMarks &&
             countMarks.Children.OfType<System.Windows.Shapes.Path>().Count() == 3 &&
-            countMarks.Children[3] is TextBlock { Text: "+1" }, "悬停小窗显示三枚只读标记和超出的张数", report);
+            countMarks.Children[3] is TextBlock { Text: "+1" } &&
+            UsesColor(countMarks.Children[0], "Danger") && UsesColor(countMarks.Children[1], "Cycle") &&
+            UsesColor(countMarks.Children[2], "Week"), "悬停小窗按到期顺序显示三枚彩色只读标记和超出的张数", report);
+        var boundaryMarks = ResetCreditMarks.CreateCountMarks(three[0] with
+        {
+            ResetCredits = [new(null, null), new("seven", now.AddDays(7)), new("three", now.AddDays(3))]
+        }, now)!;
+        Assert(UsesColor(boundaryMarks.Children[0], "Danger") && UsesColor(boundaryMarks.Children[1], "Week") &&
+            UsesColor(boundaryMarks.Children[2], "Muted"), "恰好三天为红色，恰好七天为绿色，未知为灰色", report);
         resetPeek.Update(three[1], 1, three.Count, false, null, false);
         Assert(LogicalTreeHelper.FindLogicalNode(resetPeek, "ResetCountMarks") is null, "没有可用重置卡时不显示标记", report);
         resetPeek.Close();
@@ -141,6 +154,43 @@ public static class PreviewHarness
         Assert(clearTarget == frozen.Id, "解除冻结操作绑定当前账号", report);
         SaveScene(freezeWindow, [frozen, three[1]], "preview-cpa-model-cooldown.png", output, null);
         freezeWindow.Close();
+        var priorityWindow = new DetailWindow();
+        var priorityAccounts = three.Select((account, index) => account with
+            { CpaPriority = index == 2 ? 10 : 5, CpaPriorityTarget = $"demo-{index}.json" }).ToArray();
+        (string Id, int Value) edit = default;
+        priorityWindow.EditPriorityRequested += (account, value) => edit = (account.Id, value);
+        priorityWindow.Update(priorityAccounts, false, false, false, null, false, now, sortByPriority: true);
+        var priorityRows = priorityWindow.Rows.Children.OfType<AccountRow>().ToArray();
+        string Rank(AccountRow row) => ((TextBlock)LogicalTreeHelper.FindLogicalNode(row, "AccountRank")).Text;
+        Assert(priorityRows.Select(Rank).SequenceEqual(["01", "=", "="]), "相同 CPA 优先级显示并列符号", report);
+        var stepper = (DockPanel)LogicalTreeHelper.FindLogicalNode(priorityRows[0], "CpaPriorityStepper");
+        var number = (TextBlock)LogicalTreeHelper.FindLogicalNode(stepper, "CpaPriorityValue");
+        Assert(priorityWindow.PrioritySort.IsChecked == true && priorityRows[0].AccountId == priorityAccounts[2].Id &&
+            stepper.Visibility == Visibility.Hidden && number.Text == "10", "CPA 优先级排序开关启用后按降序排列，数字默认隐藏", report);
+        stepper.Visibility = Visibility.Visible;
+        var up = (Button)LogicalTreeHelper.FindLogicalNode(stepper, "PriorityUp");
+        var down = (Button)LogicalTreeHelper.FindLogicalNode(stepper, "PriorityDown");
+        up.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert(edit == (priorityAccounts[2].Id, 11) && number.Text == "10", "行内上箭头写入加一，显示等待服务端读回", report);
+        down.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Assert(edit == (priorityAccounts[2].Id, 9), "行内下箭头为对应账号减一", report);
+        var maxRow = new AccountRow(priorityAccounts[2] with { CpaPriority = int.MaxValue }, 1, now, editPriority: (_, _) => { });
+        Assert(LogicalTreeHelper.FindLogicalNode(maxRow, "PriorityUp") is Button { IsEnabled: false } &&
+            LogicalTreeHelper.FindLogicalNode(maxRow, "PriorityDown") is Button { IsEnabled: true }, "优先级步进不会溢出", report);
+        priorityWindow.SetPriorityFeedback("CPA 拒绝修改");
+        Assert(priorityWindow.PriorityFeedback.Visibility == Visibility.Visible, "写入失败使用列表内提示而不是弹窗", report);
+        priorityWindow.SetPriorityFeedback(null);
+        SaveScene(priorityWindow, priorityAccounts, "preview-cpa-priority.png", output, null);
+        priorityWindow.Update(priorityAccounts, false, false, false, null, false, now);
+        Assert(priorityWindow.Rows.Children.OfType<AccountRow>().Select(Rank).SequenceEqual(["01", "02", "03"]),
+            "本地排序保留顺序编号", report);
+        var pagedTies = (await new DemoQuotaSource(12).ReadAsync(default))
+            .Select((account, index) => account with { CpaPriority = index == 10 ? -9 : -index }).ToArray();
+        priorityWindow.Update(pagedTies, false, false, false, null, false, now, sortByPriority: true);
+        Assert(Rank(priorityWindow.Rows.Children.OfType<AccountRow>().Last()) == "=", "第一页末尾识别跨页并列", report);
+        priorityWindow.ChangePage(1);
+        Assert(Rank(priorityWindow.Rows.Children.OfType<AccountRow>().First()) == "=", "下一页开头识别跨页并列", report);
+        priorityWindow.Close();
         var errorWindow = new DetailWindow();
         errorWindow.Update(three, false, false, false, "无法连接 CPA · 请检查地址和网络", false, now);
         Assert(errorWindow.NoticeBox.Visibility == Visibility.Visible, "全局连接失败仍显示顶部提示条", report);
@@ -172,6 +222,7 @@ public static class PreviewHarness
         TrafficRatePreview.Run(output, report);
         TrafficPeekPreview.Run(output, report);
         KeeperPreview.Run(output, report);
+        await MainWindow.CheckFastTimerAsync(report);
         CodexFollowPreview.Run(report);
         using (var recovery = new QuotaSession(new AppSettings { UseDemo = true }, ""))
         {

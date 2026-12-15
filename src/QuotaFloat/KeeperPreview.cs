@@ -11,9 +11,14 @@ internal static class KeeperPreview
 {
     internal static void Run(string output, List<string> report)
     {
-        var options = new AppSettings { UseDemo = false, UseKeeper = true,
+        var tomorrow = new DateTimeOffset(DateTime.Today.AddDays(1).AddHours(22).AddMinutes(30));
+        var options = new AppSettings { UseDemo = false, UseKeeper = true, FastAutoOffAt = tomorrow,
             KeeperUrl = "http://192.168.1.100:8123/", KeeperPassword = "fixture-only", AllowKeeperLanHttp = true };
         var window = new SettingsWindow(options, "fixture-cpa-key");
+        if (window.FastSection.Visibility != Visibility.Visible || window.FastTimerOption.IsChecked != true ||
+            !window.TryFastDeadline(DateTimeOffset.Now, out var selected) || selected != tomorrow ||
+            window.TryFastDeadline(tomorrow, out _)) throw new InvalidOperationException("Fast 关闭时刻回显或时间校验错误");
+        report.Add("通过：Fast 日期与时分回显正确，不能预约已到达的时刻");
         if (window.KeeperSection.Visibility != Visibility.Visible || window.SnapshotSection.Visibility != Visibility.Collapsed ||
             window.KeeperUrlOption.Text != options.KeeperUrl || window.KeeperPasswordOption.Password != "fixture-only")
             throw new InvalidOperationException("Keeper设置显示错误");
@@ -41,6 +46,7 @@ internal static class KeeperPreview
         if (window.KeeperSection.Visibility != Visibility.Collapsed || window.SnapshotSection.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Keeper/原快照切换错误");
         window.SourceOption.SelectedIndex = 2; window.KeeperOption.IsChecked = true;
+        if (window.FastSection.Visibility != Visibility.Collapsed) throw new InvalidOperationException("本地模式误显 Fast 计时设置");
         if (window.CpaSection.Visibility != Visibility.Collapsed || window.KeeperSection.Visibility != Visibility.Visible)
             throw new InvalidOperationException("本地额度与Keeper流量不能独立使用");
         report.Add("通过：Keeper可与CPA/本地额度独立搭配，切换恢复原快照");

@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace QuotaFloat.Core;
 
-/// <summary>通过 CPA 查询已登记的 Codex 账号；仅明确请求时使用指定重置卡，不下载凭据。</summary>
+/// <summary>通过 CPA 查询已登记的 Codex 账号；账号操作仅由用户触发，不下载凭据。</summary>
 public sealed partial class CpaQuotaSource(HttpClient client, string managementUrl, string managementKey) : IQuotaSource
 {
     /// <summary>验证管理地址；只允许本机HTTP或远端HTTPS，不跟随重定向传送密钥。</summary>
@@ -26,14 +26,8 @@ public sealed partial class CpaQuotaSource(HttpClient client, string managementU
         var root = ValidateUrl(managementUrl);
         if (string.IsNullOrWhiteSpace(managementKey)) throw new ArgumentException("请在设置中输入 CPA 管理密钥。");
         var modern = root.AbsolutePath.Contains("/v8/", StringComparison.OrdinalIgnoreCase);
-        using var response = await RequestAsync(root, modern ? "credentials" : "auth-files", null, cancellationToken);
-        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellationToken));
-        if (document.RootElement.ValueKind != JsonValueKind.Object ||
-            !document.RootElement.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array)
-            throw new FormatException("CPA 账号列表格式不兼容，应包含 files 数组。");
-        if (files.EnumerateArray().Any(a => a.ValueKind != JsonValueKind.Object))
-            throw new FormatException("CPA 账号列表包含无效记录。");
-        var records = files.EnumerateArray().Where(IsCodex).Where(a => !Flag(a, "disabled"))
+        var inventory = await ReadInventoryAsync(root, modern, cancellationToken);
+        var records = inventory.Where(IsCodex).Where(a => !Flag(a, "disabled"))
             .DistinctBy(a => CpaParser.Text(a, "auth_index") ?? CpaParser.Text(a, "name")).ToArray();
         var currentIds = records.Select(a => CpaParser.Text(a, "auth_index")).OfType<string>().ToHashSet(StringComparer.Ordinal);
         foreach (var id in resetSnapshots.Keys)
@@ -46,11 +40,23 @@ public sealed partial class CpaQuotaSource(HttpClient client, string managementU
             {
                 var frozen = ReadFrozenModels(account, DateTimeOffset.UtcNow);
                 return (await ReadAccountAsync(root, modern, account, frozen.Count > 0, cancellationToken))
-                    with { CpaFrozenModels = frozen };
+                    with { CpaFrozenModels = frozen, CpaPriority = ReadPriority(account), CpaPriorityTarget = PriorityTarget(account) };
             }
             finally { concurrency.Release(); }
         });
         return await Task.WhenAll(tasks);
+    }
+
+    private async Task<JsonElement[]> ReadInventoryAsync(Uri root, bool modern, CancellationToken token)
+    {
+        using var response = await RequestAsync(root, modern ? "credentials" : "auth-files", null, token);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+        if (document.RootElement.ValueKind != JsonValueKind.Object ||
+            !document.RootElement.TryGetProperty("files", out var files) || files.ValueKind != JsonValueKind.Array)
+            throw new FormatException("CPA 账号列表格式不兼容，应包含 files 数组。");
+        if (files.EnumerateArray().Any(a => a.ValueKind != JsonValueKind.Object))
+            throw new FormatException("CPA 账号列表包含无效记录。");
+        return files.EnumerateArray().Select(entry => entry.Clone()).ToArray();
     }
 
     private async Task<AccountQuota> ReadAccountAsync(Uri root, bool modern, JsonElement account, bool modelsFrozen, CancellationToken token)
@@ -119,9 +125,10 @@ public sealed partial class CpaQuotaSource(HttpClient client, string managementU
     /// <summary>判定适合沿用缓存的暂时性网关错误。</summary>
     public static bool IsTransientGatewayError(int status) => status is 502 or 503 or 504;
 
-    private async Task<HttpResponseMessage> RequestAsync(Uri root, string path, object? body, CancellationToken token)
+    private async Task<HttpResponseMessage> RequestAsync(Uri root, string path, object? body, CancellationToken token,
+        HttpMethod? method = null)
     {
-        using var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, new Uri(root, path));
+        using var request = new HttpRequestMessage(method ?? (body is null ? HttpMethod.Get : HttpMethod.Post), new Uri(root, path));
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", managementKey.Trim());
         if (body is not null) request.Content = JsonContent.Create(body);
         var response = await client.SendAsync(request, token);

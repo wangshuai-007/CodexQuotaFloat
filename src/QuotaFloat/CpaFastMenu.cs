@@ -15,6 +15,9 @@ public partial class MainWindow
     private CpaFastStatus? fastStatus;
     private CancellationTokenSource? fastRequest;
     private string? fastError;
+    private DateTimeOffset fastRetryAt;
+
+    private bool FastDue => settings.FastAutoOffAt <= DateTimeOffset.UtcNow;
 
     private bool HasFastConnection => !settings.UseDemo && !settings.UseLocalAuth &&
         !string.IsNullOrWhiteSpace(managementKey) && Uri.TryCreate(settings.ManagementUrl, UriKind.Absolute, out var uri) &&
@@ -23,6 +26,11 @@ public partial class MainWindow
     private void WireFastMenu()
     {
         fastMenu.Click += async (_, _) => await LoadFastStatusAsync(toggle: true);
+        trafficDisplayTimer.Tick += async (_, _) =>
+        {
+            if (FastDue && DateTimeOffset.UtcNow >= fastRetryAt && fastRequest is null && HasFastConnection)
+                await LoadFastStatusAsync();
+        };
         menu.Items.Insert(1, fastMenu);
         menu.Opened += async (_, _) => { if (fastStatus is null) await LoadFastStatusAsync(); };
         Closed += (_, _) => { fastRequest?.Cancel(); fastHttp.Dispose(); };
@@ -35,31 +43,42 @@ public partial class MainWindow
         fastRequest = null;
         fastStatus = null;
         fastError = null;
+        fastRetryAt = default;
         ShowFastStatus();
     }
 
-    private async Task LoadFastStatusAsync(bool toggle = false)
+    private async Task LoadFastStatusAsync(bool toggle = false, CpaFastMode? source = null)
     {
         if (!HasFastConnection || fastRequest is not null || toggle && !fastMenu.IsEnabled) return;
-        var enabling = fastStatus?.Managed != true;
+        var autoOff = FastDue;
+        var enabling = toggle && !autoOff && fastStatus?.Managed != true;
         using var request = new CancellationTokenSource();
         fastRequest = request;
         ShowFastStatus();
         try
         {
-            var source = new CpaFastMode(fastHttp, settings.ManagementUrl, managementKey);
-            var status = toggle ? await source.SetAsync(enabling, request.Token) : await source.ReadAsync(request.Token);
+            source ??= new CpaFastMode(fastHttp, settings.ManagementUrl, managementKey);
+            var status = toggle || autoOff ? await source.SetAsync(enabling, request.Token) : await source.ReadAsync(request.Token);
             if (fastRequest != request) return;
             fastStatus = status;
             fastError = null;
+            fastRetryAt = default;
+            if (autoOff || (toggle && !enabling)) ClearFastDeadline();
             if (toggle && enabling && !status.Managed && (status.Conflict || status.Global))
                 MessageBox.Show(this, "服务器已有 Fast 规则或档位冲突，未改动现有规则。", "CPA Fast");
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (FastTimerSaveException error)
+        {
+            if (autoOff) fastRetryAt = DateTimeOffset.UtcNow.AddMinutes(1);
+            fastError = error.Message;
+            if (toggle) MessageBox.Show(this, error.Message + "，请检查本地设置目录权限。", "CPA Fast");
+        }
         catch (Exception error) when (error is HttpRequestException or ArgumentException or JsonException or
             FormatException or InvalidOperationException or OperationCanceledException or IOException)
         {
             if (fastRequest != request) return;
+            if (autoOff) fastRetryAt = DateTimeOffset.UtcNow.AddMinutes(1);
             fastStatus = null;
             fastError = error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden }
                 ? "管理密钥无权访问" : "服务器状态未确认";
@@ -72,6 +91,21 @@ public partial class MainWindow
                 fastRequest = null;
                 if (!request.IsCancellationRequested) ShowFastStatus();
             }
+        }
+    }
+
+    private sealed class FastTimerSaveException(Exception cause) : IOException("无法保存 Fast 计时设置", cause);
+
+    private void ClearFastDeadline()
+    {
+        if (settings.FastAutoOffAt is null) return;
+        var previous = settings.FastAutoOffAt;
+        settings.FastAutoOffAt = null;
+        try { if (persistSettings) SettingsStore.Save(settings); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            settings.FastAutoOffAt = previous;
+            throw new FastTimerSaveException(error);
         }
     }
 
@@ -93,6 +127,9 @@ public partial class MainWindow
             not null => "开启 CPA 全局 Fast",
             _ => "CPA Fast · " + (fastError ?? "尚未读取")
         };
+        if (fastRequest is null && status is not null && fastError is not null) label += " · " + fastError;
+        if (fastRequest is null && settings.FastAutoOffAt is { } deadline)
+            label += FastDue ? " · 已到期，等待重试" : $" · {deadline.LocalDateTime:MM-dd HH:mm} 自动关闭";
         MenuAction.SetLabel(fastMenu, label);
     }
 }

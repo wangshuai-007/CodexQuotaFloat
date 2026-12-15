@@ -140,6 +140,7 @@ passed += await CpaFastTests.RunAsync();
 passed += await QuotaRetentionTests.RunAsync();
 passed += await CpaResetTests.RunAsync();
 passed += await CpaCooldownTests.RunAsync();
+passed += await CpaPriorityTests.RunAsync();
 passed += ViewportTests.Run();
 passed += WaterDisplayTests.Run();
 passed += SessionHookTests.Run();

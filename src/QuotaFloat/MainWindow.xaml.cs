@@ -74,8 +74,20 @@ public partial class MainWindow : Window
         details.RefreshRequested += async () => await RefreshAll(true);
         details.ResetRequested += OnResetRequested;
         details.ClearCooldownRequested += OnClearCooldownRequested;
-        details.OrderRequested += (id, destination) =>
+        details.EditPriorityRequested += OnEditPriorityRequested;
+        details.PrioritySortRequested += enabled =>
         {
+            settings.SortAccountsByCpaPriority = enabled;
+            SavePosition();
+            UpdateViews();
+        };
+        details.OrderRequested += async (id, destination) =>
+        {
+            if (PrioritySortActive)
+            {
+                await MoveCpaPriorityAsync(id, destination);
+                return;
+            }
             settings.AccountOrder = AccountOrdering.Move(session.Accounts, settings.AccountOrder, id, destination).ToList();
             details.ShowOrderDestination(destination, session.Accounts.Count);
             SavePosition();
@@ -171,8 +183,9 @@ public partial class MainWindow : Window
         Gauge.DisplayMode = settings.QuotaDisplay;
         Gauge.Update(DisplayAccounts, label, now, session.Error is not null, !settings.ReducedMotion);
         details.Update(DisplayAccounts, settings.UseDemo, settings.AlwaysOnTop, pinned,
-            session.Error, session.Loading, session.UpdatedAt, settings.UseLocalAuth && !settings.UseDemo, settings.QuotaDisplay,
-            windowTopmost: menuHasPriority ? false : null, cacheInterval: TimeSpan.FromSeconds(settings.RefreshSeconds));
+            session.Error, session.Loading || session.WritingPriority, session.UpdatedAt, settings.UseLocalAuth && !settings.UseDemo, settings.QuotaDisplay,
+            windowTopmost: menuHasPriority ? false : null, cacheInterval: TimeSpan.FromSeconds(settings.RefreshSeconds),
+            sortByPriority: PrioritySortActive, writingPriority: session.WritingPriority);
         details.Topmost = EffectiveTopmost;
         tray.Text = $"Codex 额度浮窗 · {label}";
         if (peek.IsVisible) UpdatePeek();

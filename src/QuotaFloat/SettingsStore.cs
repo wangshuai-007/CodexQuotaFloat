@@ -22,6 +22,7 @@ public sealed class AppSettings
     public QuotaDisplayMode QuotaDisplay { get; set; } = QuotaDisplayMode.FiveHour;
     public int DemoCount { get; set; } = 3;
     public int RefreshSeconds { get; set; } = 60;
+    public DateTimeOffset? FastAutoOffAt { get; set; }
     public string TrafficSnapshotUrl { get; set; } = "";
     public bool UseKeeper { get; set; }
     public string KeeperUrl { get; set; } = "";
@@ -29,6 +30,7 @@ public sealed class AppSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public string KeeperPassword { get; set; } = "";
     public List<string> AccountOrder { get; set; } = [];
+    public bool SortAccountsByCpaPriority { get; set; }
     public string ManagementUrl { get; set; } = "http://127.0.0.1:8317/v8/management";
     public double? Left { get; set; }
     public double? Top { get; set; }

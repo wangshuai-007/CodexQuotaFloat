@@ -20,6 +20,10 @@ public sealed record AccountQuota(
     public DateTimeOffset? CpaRetryAt { get; init; }
     /// <summary>CPA 报告的模型级调度冻结，不代表账号的所有模型都不可用。</summary>
     public IReadOnlyList<CpaModelCooldown> CpaFrozenModels { get; init; } = [];
+    /// <summary>CPA 路由优先级，数值越大越优先；非 CPA 或未识别时为空。</summary>
+    public int? CpaPriority { get; init; }
+    /// <summary>CPA 凭据字段接口的目标，运行时或不支持编辑的凭据为空。</summary>
+    public string? CpaPriorityTarget { get; init; }
 
     public string CpaRetryLabel(DateTimeOffset now) => CpaRetryAt is not { } retry
         ? "未提供时间"

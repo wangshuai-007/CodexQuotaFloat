@@ -21,7 +21,8 @@ public sealed class AccountRow : Border
     internal void ShowActionsForPreview() => actions.Visibility = Visibility.Visible;
     /// <summary>构造可读、可聚焦的额度详情行。</summary>
     public AccountRow(AccountQuota account, int index, DateTimeOffset now, TimeSpan? cacheInterval = null,
-        Action<AccountQuota, QuotaResetCredit>? redeem = null, Action<AccountQuota>? clearCooldown = null)
+        Action<AccountQuota, QuotaResetCredit>? redeem = null, Action<AccountQuota>? clearCooldown = null,
+        Action<AccountQuota, int>? editPriority = null, bool prioritySort = false, bool equalPriority = false)
     {
         AccountId = account.Id;
         retryProgress = account.RetryProgress;
@@ -36,10 +37,51 @@ public sealed class AccountRow : Border
             : $"{account.Name}，5小时剩余{account.FiveHourRemaining:0}%，周剩余{account.WeeklyRemaining:0}%，{status}");
         var stack = new StackPanel();
         var title = new Grid();
-        title.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+        var priorityText = account.CpaPriority?.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        title.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(priorityText is null ? 32 :
+            Math.Max(54, 24 + priorityText.Length * 7)) });
         title.ColumnDefinitions.Add(new ColumnDefinition());
         title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        title.Children.Add(new TextBlock { Text = $"{index:00}", FontSize = 13, Foreground = Resource("Muted"), VerticalAlignment = VerticalAlignment.Center });
+        var ordinal = new TextBlock { Name = "AccountRank", Text = equalPriority ? "=" : $"{index:00}",
+            ToolTip = equalPriority ? "CPA 优先级相同，并列" : null,
+            FontSize = 13, Foreground = Resource("Muted"), VerticalAlignment = VerticalAlignment.Center };
+        if (equalPriority) AutomationProperties.SetName(ordinal, "CPA 优先级并列");
+        title.Children.Add(ordinal);
+        FrameworkElement? priorityBadge = null;
+        if (account.CpaPriority is { } priority && priorityText is { } number)
+        {
+            if (editPriority is not null && account.CpaPriorityTarget is not null)
+            {
+                var badge = new DockPanel { Name = "CpaPriorityStepper", Margin = new Thickness(0, 0, 6, 0),
+                    Background = Resource("Surface"), VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Hidden };
+                var arrows = new StackPanel();
+                foreach (var step in new[] { 1, -1 })
+                {
+                    var higher = step > 0;
+                    var next = (long)priority + step;
+                    var caption = higher ? "优先级加一" : "优先级减一";
+                    var glyph = new System.Windows.Shapes.Path { Width = 7, Height = 4, Stretch = Stretch.Fill,
+                        Data = Geometry.Parse(higher ? "M 0,4 L 3.5,0 L 7,4 Z" : "M 0,0 L 3.5,4 L 7,0 Z"),
+                        Fill = Resource("Ink"), IsHitTestVisible = false };
+                    var arrow = new Button { Name = higher ? "PriorityUp" : "PriorityDown", Content = glyph,
+                        MinWidth = 18, Width = 18, MinHeight = 14, Height = 14, Padding = new Thickness(0),
+                        IsEnabled = next is >= int.MinValue and <= int.MaxValue, ToolTip = caption + " · 立即写入 CPA" };
+                    AutomationProperties.SetName(arrow, caption);
+                    arrow.Click += (_, _) => { if (arrow.IsEnabled) editPriority(account, (int)next); };
+                    arrows.Children.Add(arrow);
+                }
+                DockPanel.SetDock(arrows, Dock.Right);
+                badge.Children.Add(arrows);
+                badge.Children.Add(new TextBlock { Name = "CpaPriorityValue", Text = number, FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center,
+                    ToolTip = "CPA 优先级，数值越大越优先" });
+                priorityBadge = badge;
+            }
+            else
+                priorityBadge = new TextBlock { Text = number, FontSize = 12, Foreground = Resource("Muted"),
+                    ToolTip = $"CPA 优先级 {number}（只读）", VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Hidden };
+            title.Children.Add(priorityBadge);
+        }
         var name = new TextBlock { Text = account.Name, FontSize = 16, FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = account.Name,
             Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
@@ -84,7 +126,8 @@ public sealed class AccountRow : Border
         var plan = new TextBlock { Text = account.Plan, FontSize = 13, Foreground = Resource("Muted"),
             VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
         controls.Children.Add(plan);
-        BuildActions(index);
+        var canMove = !prioritySort || account.CpaPriorityTarget is not null && account.CpaPriority is not null && editPriority is not null;
+        if (canMove) BuildActions(index);
         controls.Children.Add(actions);
         Grid.SetColumn(controls, 2);
         title.Children.Add(controls);
@@ -107,7 +150,7 @@ public sealed class AccountRow : Border
         }
         AddMetrics(stack, account, now);
         Child = stack;
-        WireActions(plan, index);
+        WireActions(plan, index, ordinal, priorityBadge, canMove);
     }
 
     internal void UpdateCacheIndicator(DateTimeOffset now, TimeSpan interval)
@@ -179,13 +222,18 @@ public sealed class AccountRow : Border
         stack.Children.Add(metrics);
     }
 
-    private void WireActions(TextBlock plan, int index)
+    private void WireActions(TextBlock plan, int index, TextBlock ordinal, FrameworkElement? priorityBadge, bool canMove)
     {
         void State()
         {
             var active = IsMouseOver || IsKeyboardFocusWithin;
-            actions.Visibility = active ? Visibility.Visible : Visibility.Hidden;
-            plan.Visibility = active ? Visibility.Hidden : Visibility.Visible;
+            actions.Visibility = active && canMove ? Visibility.Visible : Visibility.Hidden;
+            plan.Visibility = active && canMove ? Visibility.Hidden : Visibility.Visible;
+            if (priorityBadge is not null)
+            {
+                ordinal.Visibility = active ? Visibility.Hidden : Visibility.Visible;
+                priorityBadge.Visibility = active ? Visibility.Visible : Visibility.Hidden;
+            }
             Background = active ? new SolidColorBrush(Color.FromRgb(224, 238, 232)) : Brushes.Transparent;
         }
         MouseEnter += (_, _) => State();
@@ -194,7 +242,7 @@ public sealed class AccountRow : Border
         LostKeyboardFocus += (_, _) => State();
         PreviewKeyDown += (_, e) =>
         {
-            if (Keyboard.Modifiers != ModifierKeys.Alt || e.Key is not (Key.Up or Key.Down)) return;
+            if (!canMove || Keyboard.Modifiers != ModifierKeys.Alt || e.Key is not (Key.Up or Key.Down)) return;
             OrderRequested?.Invoke(index - 1 + (e.Key == Key.Up ? -1 : 1));
             e.Handled = true;
         };
