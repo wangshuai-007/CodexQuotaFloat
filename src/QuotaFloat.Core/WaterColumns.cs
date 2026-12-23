@@ -34,7 +34,7 @@ public static class WaterColumns
 
     private static WaterColumn Month(IReadOnlyList<AccountQuota> accounts, DateTimeOffset now)
     {
-        var valid = accounts.Where(account => MonthlyRemaining(account, now) is not null).ToArray();
+        var valid = accounts.Where(account => !account.ExcludedMetrics.Contains("m") && MonthlyRemaining(account, now) is not null).ToArray();
         var values = valid.Select(account => MonthlyRemaining(account, now)!.Value).ToArray();
         return new("m", "月剩余", values.Length == 0 ? null : values.Average(), valid.Length,
             valid.Where(account => account.CachedAt is null).SelectMany(account => account.AdditionalWindows)

@@ -61,7 +61,7 @@
                MaxDropDownHeight="230" AutomationProperties.Name="Fast 关闭分钟"/>
     </StackPanel>
    </StackPanel>
-   <TextBlock Text="按本机时间执行一次。若到时浮窗未运行，下次启动时关闭 Fast。" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,5,0,0"/>
+   <TextBlock Text="仅关闭浮窗开启的 Fast。到点时若浮窗未运行，下次启动时补关。" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,5,0,0"/>
   </StackPanel>
   <TextBlock Text="额度同步间隔（5–3600秒，不影响流量取数）" Margin="0,16,0,6" FontSize="14"/>
   <TextBox x:Name="IntervalOption"/>

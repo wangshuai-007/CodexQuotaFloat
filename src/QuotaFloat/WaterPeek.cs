@@ -25,7 +25,8 @@ public sealed partial class AccountPeekWindow
                 column.Id == "m" && column.NextReset is { } reset ? $"重置 {reset.LocalDateTime:MM/dd HH:mm}" : $"{column.AccountCount} 个有效账号");
         if (values.Any(WaterColumns.HasMonth))
         {
-            var months = values.Select(account => ResetCycleProgress.MonthElapsed(account, now)).OfType<double>().ToArray();
+            var months = values.Where(account => !account.ExcludedMetrics.Contains("m-time"))
+                .Select(account => ResetCycleProgress.MonthElapsed(account, now)).OfType<double>().ToArray();
             Metric("月已过时间", error is null && months.Length > 0 ? months.Average() : null, "Cycle",
                 months.Length > 0 && error is null ? $"{months.Length} 个已知月周期" : "月周期未知");
         }
@@ -34,7 +35,7 @@ public sealed partial class AccountPeekWindow
             FontSize = 11, Foreground = Resource("Cycle"), TextWrapping = TextWrapping.Wrap });
         body.Children.Add(new TextBlock { Text = error ?? (values.Any(account => account.CachedAt is not null)
             ? "部分账号显示上次取样 · 时间见账号详情"
-            : "各周期独立汇总 · 不计入失效或未知窗口"),
+            : "各周期独立汇总 · 不计入已排除、失效或未知窗口"),
             FontSize = 11, Foreground = Resource(error is null ? "Muted" : "Danger"),
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
     }

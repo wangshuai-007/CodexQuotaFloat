@@ -30,6 +30,7 @@ public sealed class AppSettings
     [System.Text.Json.Serialization.JsonIgnore]
     public string KeeperPassword { get; set; } = "";
     public List<string> AccountOrder { get; set; } = [];
+    public Dictionary<string, string[]> QuotaExclusions { get; set; } = [];
     public bool SortAccountsByCpaPriority { get; set; }
     public string ManagementUrl { get; set; } = "http://127.0.0.1:8317/v8/management";
     public double? Left { get; set; }
@@ -54,6 +55,7 @@ public static class SettingsStore
             settings.RefreshSeconds = RefreshInterval.Clamp(settings.RefreshSeconds);
             if (!Enum.IsDefined(settings.QuotaDisplay)) settings.QuotaDisplay = QuotaDisplayMode.FiveHour;
             settings.AccountOrder = (settings.AccountOrder ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToList();
+            settings.QuotaExclusions ??= [];
             if (settings.Left is { } x && !double.IsFinite(x)) settings.Left = null;
             if (settings.Top is { } y && !double.IsFinite(y)) settings.Top = null;
             if (settings.FollowOffsetX is not { } dx || !double.IsFinite(dx) ||

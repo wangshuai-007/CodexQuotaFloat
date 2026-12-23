@@ -24,11 +24,11 @@ Windows 原生桌面浮窗：用水位查看多个账号的 Codex 剩余额度�
 
 ![CPA Fast 右键菜单项与启用后的水柱](docs/screenshots/cpa-fast.png)
 
-在 **设置 → CPA 管理额度 → 定时关闭 Fast** 选择日期和时刻。悬停闪电图标可查看预约时间；若到时浮窗已退出，下次启动并连接 CPA 后会补关。
+在 **设置 → CPA 管理额度 → 定时关闭 Fast** 选择日期和时刻。手动开关不会取消预约；若到时浮窗已退出，下次启动并连接 CPA 后会补关。
 
 ![按本机时间预约一次关闭 Fast，示例为 22:30](docs/screenshots/fast-schedule.png)
 
-Fast 规则作用于同一台 CPA 上匹配 `codex` 协议及 `gpt-*` 的请求，不区分客户端或账号，可能更快消耗额度。浮窗会显示服务器已有的规则；从菜单关闭只移除浮窗自己创建的规则。徽标表示已读取规则，不代表上游已按 Fast 执行。详见 [Fast 配置与排错](docs/configuration.md#cpa-全局-fast)。
+Fast 规则作用于同一台 CPA 上匹配 `codex` 协议及 `gpt-*` 的请求，可能更快消耗额度。定时关闭只处理浮窗认得的自建规则；符合条件的无标记规则可手动确认后关闭。详见 [Fast 配置与排错](docs/configuration.md#cpa-全局-fast)。
 
 ## 下载与启动
 
@@ -51,6 +51,7 @@ Fast 规则作用于同一台 CPA 上匹配 `codex` 协议及 `gpt-*` 的请求�
 - **账号线**：蓝色5h剩余、绿色周剩余、橙色7天已过时间；仅月额度账号用紫色上方线显示月剩余、橙色下方线显示月已过时间。悬停可查看百分比；不知道重置时间时，月已过时间显示“—”。
 - **悬停逐账号详情**：上下移动查看对应账号；滚轮切换，同屏最多10组线，更多账号可滚动。
 - **点击展开账号列表**：悬停账号行可置顶、移到最后或拖动。默认只改变本地顺序；开启「按 CPA 优先级排序」后，移动账号会修改服务器路由优先级。
+- **排除单项汇总**：点击账号进度条，灰色项显示「不计入汇总」；再点恢复。例如排除「月已过时间」不影响「月剩余」。选择仅保存在本机，不影响 CPA 路由。
 - **桌面浮窗**：48×296逻辑像素，支持边缘停靠、置顶、多显示器及不同缩放。
 - **跟随 Codex**：附着客户端，最小化或完整覆盖时隐藏；拖动水柱保存相对窗口位置，独立位置单独保留。
 - **最近 Token 流量**：界面每秒更新，Keeper 每5秒取数，本地 session 和 CPA 只读快照仍每秒取数；悬停显示最近60秒总量和12格趋势，不展示请求次数。
@@ -140,12 +141,12 @@ Keeper与额度来源独立，可搭配CPA或本地额度。密码仅会话保�
 dotnet run --project "tests/QuotaFloat.Tests/QuotaFloat.Tests.csproj" -c Release
 & "scripts/build-local.ps1"
 & "release/CodexQuotaFloat.exe" --demo
-& "scripts/publish-release.ps1" -Version "1.5.0"
+& "scripts/publish-release.ps1" -Version "1.6.0"
 ```
 
 普通Build后完整输出自动复制到 `release/`。本地构建脚本只结束本项目占用文件的测试程序，构建与哈希校验成功后重启；失败不启动不完整版本。发布打包用独立暂存目录，不覆盖本地测试程序。
 
-生成安装包、两个 ZIP、SHA256 清单和发布说明，位于 `artifacts/github-release/1.5.0/`。自包含发布不裁剪 WPF 运行时，不是单文件 EXE。标签推送在校验与上传成功后自动发布 GitHub Release（正式版设为 Latest，预发布版不设）；手动运行仅生成 Actions 产物，详见 [发布流程](docs/publishing.md)。
+生成安装包、两个 ZIP、SHA256 清单和发布说明，位于 `artifacts/github-release/1.6.0/`。自包含发布不裁剪 WPF 运行时，不是单文件 EXE。标签推送在校验与上传成功后自动发布 GitHub Release（正式版设为 Latest，预发布版不设）；手动运行仅生成 Actions 产物，详见 [发布流程](docs/publishing.md)。
 
 ## 测试与截图
 

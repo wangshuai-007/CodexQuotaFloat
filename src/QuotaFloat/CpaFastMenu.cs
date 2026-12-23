@@ -14,10 +14,19 @@ public partial class MainWindow
     private readonly MenuItem fastMenu = MenuAction.Create("CPA Fast", FastGlyph.Bolt, checkable: true, filled: true);
     private CpaFastStatus? fastStatus;
     private CancellationTokenSource? fastRequest;
+    private bool fastWriting;
     private string? fastError;
     private DateTimeOffset fastRetryAt;
 
     private bool FastDue => settings.FastAutoOffAt <= DateTimeOffset.UtcNow;
+    private bool CanToggleFast => !fastWriting && (fastStatus switch
+    {
+        { Managed: true } => true,
+        { CanRecover: true } => true,
+        { Global: true } or { Conflict: true } => false,
+        not null => true,
+        _ => settings.FastAutoOffAt.HasValue
+    });
 
     private bool HasFastConnection => !settings.UseDemo && !settings.UseLocalAuth &&
         !string.IsNullOrWhiteSpace(managementKey) && Uri.TryCreate(settings.ManagementUrl, UriKind.Absolute, out var uri) &&
@@ -41,6 +50,7 @@ public partial class MainWindow
     {
         fastRequest?.Cancel();
         fastRequest = null;
+        fastWriting = false;
         fastStatus = null;
         fastError = null;
         fastRetryAt = default;
@@ -49,21 +59,31 @@ public partial class MainWindow
 
     private async Task LoadFastStatusAsync(bool toggle = false, CpaFastMode? source = null)
     {
-        if (!HasFastConnection || fastRequest is not null || toggle && !fastMenu.IsEnabled) return;
+        if (!HasFastConnection || (toggle ? !CanToggleFast : fastRequest is not null)) return;
         var autoOff = FastDue;
-        var enabling = toggle && !autoOff && fastStatus?.Managed != true;
+        var deadline = settings.FastAutoOffAt;
+        var recover = toggle && fastStatus?.CanRecover == true;
+        var enabling = toggle && !autoOff && fastStatus is { Managed: false } && !recover;
+        // 手动操作优先于后台读取；写入仍保持串行。
+        if (toggle) fastRequest?.Cancel();
         using var request = new CancellationTokenSource();
         fastRequest = request;
+        fastWriting = toggle || autoOff;
         ShowFastStatus();
         try
         {
             source ??= new CpaFastMode(fastHttp, settings.ManagementUrl, managementKey);
-            var status = toggle || autoOff ? await source.SetAsync(enabling, request.Token) : await source.ReadAsync(request.Token);
+            if (recover && MessageBox.Show(this,
+                "CPA 返回了一条无归属标记的全局 Codex Fast 规则。如果这是你之前从浮窗开启的，可以关闭这条规则；其他规则不会改动。",
+                "关闭未标记的 Fast", MessageBoxButton.OKCancel, MessageBoxImage.Question, MessageBoxResult.Cancel) != MessageBoxResult.OK)
+                return;
+            var status = recover ? await source.CloseUnmarkedAsync(request.Token) :
+                toggle || autoOff ? await source.SetAsync(enabling, request.Token) : await source.ReadAsync(request.Token);
             if (fastRequest != request) return;
             fastStatus = status;
             fastError = null;
             fastRetryAt = default;
-            if (autoOff || (toggle && !enabling)) ClearFastDeadline();
+            if (autoOff && !toggle && settings.FastAutoOffAt == deadline) ClearFastDeadline();
             if (toggle && enabling && !status.Managed && (status.Conflict || status.Global))
                 MessageBox.Show(this, "服务器已有 Fast 规则或档位冲突，未改动现有规则。", "CPA Fast");
         }
@@ -89,6 +109,7 @@ public partial class MainWindow
             if (fastRequest == request)
             {
                 fastRequest = null;
+                fastWriting = false;
                 if (!request.IsCancellationRequested) ShowFastStatus();
             }
         }
@@ -115,20 +136,23 @@ public partial class MainWindow
         var status = fastStatus;
         fastMenu.IsChecked = status?.Global == true;
         Gauge.SetFastIndicator(status?.Global == true ? "FAST" : status?.Partial == true ? "F·部分" : "");
-        fastMenu.IsEnabled = fastRequest is null && status is not null &&
-            (status.Managed || !status.Global && !status.Conflict);
-        var label = fastRequest is not null ? "CPA Fast · 正在同步…" : status switch
+        fastMenu.IsEnabled = HasFastConnection && CanToggleFast;
+        var label = fastWriting ? "CPA Fast · 正在同步…" : status switch
         {
             { Managed: true, Conflict: true } => "关闭 CPA Fast · 存在规则冲突",
             { Managed: true } => "关闭 CPA 全局 Fast",
-            { Global: true } => "CPA 全局 Fast · 已启用（服务器规则）",
+            { CanRecover: true } => "关闭未标记的 CPA Fast（需确认）",
+            { Global: true } => "CPA 全局 Fast · 服务器规则，请在 CPA 关闭",
             { Conflict: true } => "CPA Fast · 存在服务器规则冲突",
+            _ when FastDue => "立即关闭浮窗 Fast",
             { Partial: true } => "开启 CPA 全局 Fast（服务器部分已启用）",
-            not null => "开启 CPA 全局 Fast",
+            not null when !FastDue => "开启 CPA 全局 Fast",
+            _ when settings.FastAutoOffAt.HasValue => "立即关闭浮窗 Fast",
             _ => "CPA Fast · " + (fastError ?? "尚未读取")
         };
-        if (fastRequest is null && status is not null && fastError is not null) label += " · " + fastError;
-        if (fastRequest is null && settings.FastAutoOffAt is { } deadline)
+        if (!fastWriting && fastError is not null && (status is not null || settings.FastAutoOffAt.HasValue))
+            label += " · " + fastError;
+        if (fastRequest is null && status is not { Global: true, Managed: false } && settings.FastAutoOffAt is { } deadline)
             label += FastDue ? " · 已到期，等待重试" : $" · {deadline.LocalDateTime:MM-dd HH:mm} 自动关闭";
         MenuAction.SetLabel(fastMenu, label);
     }

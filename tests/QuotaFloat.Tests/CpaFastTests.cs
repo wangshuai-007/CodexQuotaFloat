@@ -61,6 +61,20 @@ internal static class CpaFastTests
         try { await fast.SetAsync(true, default); }
         catch (InvalidOperationException error) when (error.Message.Contains("未确认")) { unconfirmed = true; }
         Check("写入未回读确认不显示成功", unconfirmed && writes == 3);
+        missing = false;
+        keepWrites = true;
+        payload = JsonNode.Parse("""
+            {"override":[{"models":[{"headers":{"x-codexquotafloat-rule":"global-fast-v1"},"protocol":"codex","name":"gpt-*"},{"protocol":"codex","name":"gpt-*","headers":{}}],"params":{"service_tier":"priority"}}]}
+            """)!.AsObject();
+        Check("CPA 回读重排选择器和规范化标记时仍能识别归属", (await fast.ReadAsync(default)).Managed);
+        Check("规范化后的浮窗规则可正常关闭", !(await fast.SetAsync(false, default)).Global && writes == 4);
+        payload = JsonNode.Parse("""
+            {"override":[{"models":[{"name":"gpt-*","protocol":"codex"}],"params":{"service_tier":"priority"}},
+                         {"models":[{"name":"gpt-*","protocol":"codex"}],"params":{"reasoning.effort":"high"}}]}
+            """)!.AsObject();
+        Check("无标记 Fast 不会被定时关闭", await fast.SetAsync(false, default) is { CanRecover: true, Global: true } && writes == 4);
+        Check("用户确认后只关闭无标记 Fast，保留其他覆盖", !(await fast.CloseUnmarkedAsync(default)).Global &&
+            JsonNode.DeepEquals(payload, original) && writes == 5);
         return passed;
     }
 }

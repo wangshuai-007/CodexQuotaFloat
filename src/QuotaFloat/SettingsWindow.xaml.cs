@@ -154,6 +154,7 @@ public partial class SettingsWindow : Window
             FastAutoOffAt = deadline,
             TrafficSnapshotUrl = TrafficUrlOption.Text.Trim(), AccountOrder = Result.AccountOrder.ToList(),
             SortAccountsByCpaPriority = Result.SortAccountsByCpaPriority,
+            QuotaExclusions = Result.QuotaExclusions,
             UseKeeper = keeper, KeeperUrl = KeeperUrlOption.Text.Trim(), KeeperPassword = KeeperPasswordOption.Password,
             AllowKeeperLanHttp = KeeperHttpOption.IsChecked == true,
             Left = Result.Left, Top = Result.Top

@@ -15,7 +15,8 @@ public partial class DetailWindow
         WaterLabel.FontSize = columns.Count == 3 ? 22 : split ? 24 : 38;
         WaterUnit.Visibility = split ? Visibility.Collapsed : Visibility.Visible;
         CountLabel.Text = "有效窗口 · " + string.Join(" / ", columns.Select(column => $"{column.Id} {column.AccountCount}"));
-        return values.Count(account => WaterColumns.Build([account], now, mode).Any(column => column.Remaining is not null));
+        return values.Count(account => WaterColumns.Build([account with { ExcludedMetrics = [] }], now, mode)
+            .Any(column => column.Remaining is not null));
     }
 
     private static string Label(double? value) => value is { } percent ? $"{percent:0}" : "—";

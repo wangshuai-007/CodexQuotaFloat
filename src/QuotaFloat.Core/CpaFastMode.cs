@@ -7,36 +7,46 @@ using System.Text.Json.Nodes;
 namespace QuotaFloat.Core;
 
 /// <summary>CPA 已配置的 Fast 规则，不代表上游实际执行档位。</summary>
-public sealed record CpaFastStatus(bool Managed, bool Global, bool Partial, bool Conflict);
+public sealed record CpaFastStatus(bool Managed, bool Global, bool Partial, bool Conflict, bool CanRecover = false);
 
 /// <summary>只管理 CPA v8 payload override 列表里属于浮窗的全局 Codex Fast 规则。</summary>
 public sealed class CpaFastMode(HttpClient http, string managementUrl, string key)
 {
     // 第二个选择器是第一个的子集：用受支持的规则字段标记归属，不扩大匹配范围。
-    private const string Rule = """
+    private static readonly JsonNode Rule = JsonNode.Parse("""
         {"models":[{"name":"gpt-*","protocol":"codex"},{"name":"gpt-*","protocol":"codex","headers":{"X-CodexQuotaFloat-Rule":"global-fast-v1"}}],"params":{"service_tier":"priority"}}
-        """;
+        """)!;
+    private static readonly JsonNode UnmarkedRule = JsonNode.Parse("""
+        {"models":[{"name":"gpt-*","protocol":"codex"}],"params":{"service_tier":"priority"}}
+        """)!;
 
     public async Task<CpaFastStatus> ReadAsync(CancellationToken token)
         => Inspect(await ReadPayloadAsync(token));
 
     public async Task<CpaFastStatus> SetAsync(bool enabled, CancellationToken token)
+        => await UpdateAsync(enabled, false, token);
+
+    public async Task<CpaFastStatus> CloseUnmarkedAsync(CancellationToken token)
+        => await UpdateAsync(false, true, token);
+
+    private async Task<CpaFastStatus> UpdateAsync(bool enabled, bool recover, CancellationToken token)
     {
         var payload = await ReadPayloadAsync(token);
         var status = Inspect(payload);
-        if (enabled == status.Managed) return status;
+        if (recover && !status.CanRecover) throw new InvalidOperationException("可关闭的无标记 Fast 规则已变化，请刷新");
+        if (!recover && enabled == status.Managed) return status;
         if (enabled && (status.Global || status.Conflict)) return status;
         var rules = (JsonArray)(RuleList(payload, "override").DeepClone());
-        if (enabled) rules.Add(JsonNode.Parse(Rule));
+        if (enabled) rules.Add(Rule.DeepClone());
         else
             for (var i = rules.Count - 1; i >= 0; i--)
-                if (IsManaged(rules[i])) rules.RemoveAt(i);
+                if (recover ? IsUnmarked(rules[i]) : IsManaged(rules[i])) rules.RemoveAt(i);
         using var request = Request(HttpMethod.Put, "config/requests/payload/override");
         request.Content = JsonContent.Create(rules);
         using var response = await http.SendAsync(request, token);
         response.EnsureSuccessStatusCode();
         var saved = await ReadAsync(token);
-        if (saved.Managed != enabled) throw new InvalidOperationException("CPA 未确认 Fast 规则变更");
+        if (saved.Managed != enabled || recover && saved.CanRecover) throw new InvalidOperationException("CPA 未确认 Fast 规则变更");
         return saved;
     }
 
@@ -79,7 +89,32 @@ public sealed class CpaFastMode(HttpClient http, string managementUrl, string ke
     private static string? StringValue(JsonNode? value)
         => value is JsonValue scalar && scalar.TryGetValue<string>(out var text) ? text : null;
 
-    private static bool IsManaged(JsonNode? rule) => JsonNode.DeepEquals(rule, JsonNode.Parse(Rule));
+    private static JsonNode? NormalizeRule(JsonNode? rule)
+    {
+        var copy = rule?.DeepClone();
+        if (copy is not JsonObject obj || obj["models"] is not JsonArray models) return copy;
+        foreach (var model in models.OfType<JsonObject>())
+        {
+            foreach (var field in model.Where(field => field.Value is null or JsonArray { Count: 0 } or JsonObject { Count: 0 } ||
+                StringValue(field.Value) == "").Select(field => field.Key).ToArray())
+                model.Remove(field);
+            if (model["headers"] is JsonObject { Count: 1 } headers &&
+                headers.First() is var header &&
+                header.Key.Equals("X-CodexQuotaFloat-Rule", StringComparison.OrdinalIgnoreCase) &&
+                StringValue(header.Value) == "global-fast-v1")
+                model["headers"] = new JsonObject { ["X-CodexQuotaFloat-Rule"] = "global-fast-v1" };
+        }
+        if (models.Count == 2 && models[0] is JsonObject first && first.ContainsKey("headers"))
+        {
+            var marked = models[0];
+            models.RemoveAt(0);
+            models.Add(marked);
+        }
+        return copy;
+    }
+
+    private static bool IsManaged(JsonNode? rule) => JsonNode.DeepEquals(NormalizeRule(rule), Rule);
+    private static bool IsUnmarked(JsonNode? rule) => JsonNode.DeepEquals(NormalizeRule(rule), UnmarkedRule);
 
     private static CpaFastStatus Inspect(JsonObject payload)
     {
@@ -118,6 +153,7 @@ public sealed class CpaFastMode(HttpClient http, string managementUrl, string ke
             }
             else if (overrides) conflict = true;
         }
-        return new(managed, global && !conflict, partial || global && conflict, conflict);
+        return new(managed, global && !conflict, partial || global && conflict, conflict,
+            !managed && global && !conflict && RuleList(payload, "override").Count(IsUnmarked) == 1);
     }
 }

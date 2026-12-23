@@ -75,6 +75,16 @@ public partial class MainWindow : Window
         details.ResetRequested += OnResetRequested;
         details.ClearCooldownRequested += OnClearCooldownRequested;
         details.EditPriorityRequested += OnEditPriorityRequested;
+        details.MetricToggleRequested += (account, metric) =>
+        {
+            var key = QuotaExclusionKey(account);
+            var excluded = account.ExcludedMetrics.ToList();
+            if (!excluded.Remove(metric)) excluded.Add(metric);
+            if (excluded.Count == 0) settings.QuotaExclusions.Remove(key);
+            else settings.QuotaExclusions[key] = excluded.ToArray();
+            SavePosition();
+            UpdateViews();
+        };
         details.PrioritySortRequested += enabled =>
         {
             settings.SortAccountsByCpaPriority = enabled;
@@ -175,10 +185,16 @@ public partial class MainWindow : Window
         tray.ContextMenuStrip = trayMenu;
     }
 
+    private string QuotaExclusionKey(AccountQuota account) => (settings.UseDemo ? "demo" :
+        settings.UseLocalAuth ? "local" : settings.ManagementUrl.TrimEnd('/')) + "\n" + account.Id;
+
     private void UpdateViews()
     {
         var now = DateTimeOffset.Now;
-        DisplayAccounts = AccountOrdering.Apply(session.Accounts.Select(a => QuotaRetention.Trim(a, now)).ToArray(), settings.AccountOrder);
+        DisplayAccounts = AccountOrdering.Apply(session.Accounts.Select(a => QuotaRetention.Trim(a, now) with
+        {
+            ExcludedMetrics = settings.QuotaExclusions.GetValueOrDefault(QuotaExclusionKey(a)) ?? []
+        }).ToArray(), settings.AccountOrder);
         var label = session.Loading ? "读取中" : session.Error is not null ? "连接失败" : settings.UseDemo ? "演示" : settings.UseLocalAuth ? "本地" : "CPA";
         Gauge.DisplayMode = settings.QuotaDisplay;
         Gauge.Update(DisplayAccounts, label, now, session.Error is not null, !settings.ReducedMotion);
@@ -271,9 +287,14 @@ public partial class MainWindow : Window
         try
         {
             if (dialog.ShowDialog() != true) return;
+            var connectionChanged = settings.UseDemo != dialog.Result.UseDemo ||
+                settings.UseLocalAuth != dialog.Result.UseLocalAuth ||
+                settings.ManagementUrl.TrimEnd('/') != dialog.Result.ManagementUrl.TrimEnd('/') ||
+                managementKey != dialog.ManagementKey;
             settings = dialog.Result;
             managementKey = dialog.ManagementKey;
-            ResetFastStatus();
+            if (connectionChanged) ResetFastStatus();
+            else ShowFastStatus();
             Topmost = EffectiveTopmost;
             refreshTimer.Interval = TimeSpan.FromSeconds(settings.RefreshSeconds);
             session.Configure(settings, managementKey);

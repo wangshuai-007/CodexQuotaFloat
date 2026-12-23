@@ -24,6 +24,8 @@ public sealed record AccountQuota(
     public int? CpaPriority { get; init; }
     /// <summary>CPA 凭据字段接口的目标，运行时或不支持编辑的凭据为空。</summary>
     public string? CpaPriorityTarget { get; init; }
+    /// <summary>仅从总体统计排除的指标，不改变账号额度原值。</summary>
+    public IReadOnlyList<string> ExcludedMetrics { get; init; } = [];
 
     public string CpaRetryLabel(DateTimeOffset now) => CpaRetryAt is not { } retry
         ? "未提供时间"
@@ -38,7 +40,7 @@ public sealed record AccountQuota(
 
     /// <summary>返回双窗口的可用下限；未知、失败或到期时不计入水位。</summary>
     public double? Available(DateTimeOffset now) =>
-        Error is null && (CachedAt is not null || !IsExpired(now)) &&
+        Error is null && !ExcludedMetrics.Contains("5h") && !ExcludedMetrics.Contains("7d") && (CachedAt is not null || !IsExpired(now)) &&
             QuotaRetention.WindowUsable(this, FiveHourReset, now, QuotaRetention.FiveHour) &&
             QuotaRetention.WindowUsable(this, WeeklyReset, now, QuotaRetention.Week) &&
             FiveHourRemaining is { } five && WeeklyRemaining is { } week
@@ -68,7 +70,8 @@ public static class QuotaMath
     {
         if (mode is not (QuotaDisplayMode.FiveHour or QuotaDisplayMode.SevenDay))
             throw new ArgumentOutOfRangeException(nameof(mode));
-        var values = accounts.Where(a => a.Error is null).Select(a =>
+        var values = accounts.Where(a => a.Error is null &&
+            !a.ExcludedMetrics.Contains(mode == QuotaDisplayMode.FiveHour ? "5h" : "7d")).Select(a =>
         {
             var reset = mode == QuotaDisplayMode.FiveHour ? a.FiveHourReset : a.WeeklyReset;
             var remaining = mode == QuotaDisplayMode.FiveHour ? a.FiveHourRemaining : a.WeeklyRemaining;

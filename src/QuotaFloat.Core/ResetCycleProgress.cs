@@ -8,8 +8,8 @@ public static class ResetCycleProgress
     {
         var values = accounts.Where(a => a.Error is null && a.CachedAt is null).Select(a =>
         {
-            if (a.WeeklyReset is { } week) return QuotaMath.WeekElapsed(week, now);
-            return MonthElapsed(a, now);
+            if (a.WeeklyReset is { } week) return a.ExcludedMetrics.Contains("7d-time") ? null : QuotaMath.WeekElapsed(week, now);
+            return a.ExcludedMetrics.Contains("m-time") ? null : MonthElapsed(a, now);
         }).OfType<double>().ToArray();
         return values.Length == 0 ? null : values.Average();
     }

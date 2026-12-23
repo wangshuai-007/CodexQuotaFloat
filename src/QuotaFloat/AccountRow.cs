@@ -18,13 +18,21 @@ public sealed class AccountRow : Border
     private readonly StackPanel actions = new() { Orientation = Orientation.Horizontal, Visibility = Visibility.Hidden };
     private readonly List<ProgressBar> cacheBars = [];
     private readonly QuotaRetryProgress? retryProgress;
+    private readonly Dictionary<string, Button> metricButtons = [];
+    private readonly AccountQuota account;
+    private readonly Action<AccountQuota, string>? toggleMetric;
+    internal Button? MetricButton(string? key) => key is null ? null : metricButtons.GetValueOrDefault(key);
+    internal bool FocusMetric(string? key) => MetricButton(key)?.Focus() == true;
     internal void ShowActionsForPreview() => actions.Visibility = Visibility.Visible;
     /// <summary>构造可读、可聚焦的额度详情行。</summary>
     public AccountRow(AccountQuota account, int index, DateTimeOffset now, TimeSpan? cacheInterval = null,
         Action<AccountQuota, QuotaResetCredit>? redeem = null, Action<AccountQuota>? clearCooldown = null,
-        Action<AccountQuota, int>? editPriority = null, bool prioritySort = false, bool equalPriority = false)
+        Action<AccountQuota, int>? editPriority = null, bool prioritySort = false, bool equalPriority = false,
+        Action<AccountQuota, string>? toggleMetric = null)
     {
         AccountId = account.Id;
+        this.account = account;
+        this.toggleMetric = toggleMetric;
         retryProgress = account.RetryProgress;
         Padding = new Thickness(16, 12, 16, 14);
         BorderBrush = (Brush)Application.Current.FindResource("Stroke");
@@ -160,15 +168,15 @@ public sealed class AccountRow : Border
             cacheBars[i].Value = retryProgress.Fraction(i + 1, now, interval);
     }
 
-    private static void AddMetrics(StackPanel stack, AccountQuota account, DateTimeOffset now)
+    private void AddMetrics(StackPanel stack, AccountQuota account, DateTimeOffset now)
     {
         if (account.CpaUnavailable)
         {
             var unavailable = new Grid { Margin = new Thickness(32, 10, 0, 0) };
             for (var i = 0; i < 3; i++) unavailable.ColumnDefinitions.Add(new ColumnDefinition());
             var monthly = WaterColumns.HasMonth(account);
-            AddMetric(unavailable, 0, monthly ? "月剩余" : "5h 剩余", 0, monthly ? "Month" : "Five", "CPA 暂不可用");
-            if (!monthly) AddMetric(unavailable, 1, "周剩余", 0, "Week", "CPA 暂不可用");
+            AddMetric(unavailable, 0, monthly ? "月剩余" : "5h 剩余", 0, monthly ? "Month" : "Five", "CPA 暂不可用", monthly ? "m" : "5h");
+            if (!monthly) AddMetric(unavailable, 1, "周剩余", 0, "Week", "CPA 暂不可用", "7d");
             var retry = new StackPanel { Name = "CpaRetryStatus" };
             retry.Children.Add(new TextBlock { Text = "CPA 重试", FontSize = 13, Foreground = Resource("Muted") });
             var label = account.CpaRetryLabel(now);
@@ -190,15 +198,15 @@ public sealed class AccountRow : Border
         }
         var metrics = new Grid { Margin = new Thickness(32, 10, 0, 0) };
         for (var i = 0; i < 3; i++) metrics.ColumnDefinitions.Add(new ColumnDefinition());
-        AddMetric(metrics, 0, "5h 剩余", account.FiveHourRemaining, "Five", QuotaMath.Countdown(account.FiveHourReset, now));
-        AddMetric(metrics, 1, "周剩余", account.WeeklyRemaining, "Week", QuotaMath.Countdown(account.WeeklyReset, now));
+        AddMetric(metrics, 0, "5h 剩余", account.FiveHourRemaining, "Five", QuotaMath.Countdown(account.FiveHourReset, now), "5h");
+        AddMetric(metrics, 1, "周剩余", account.WeeklyRemaining, "Week", QuotaMath.Countdown(account.WeeklyReset, now), "7d");
         AddMetric(metrics, 2, "7d 已走过", QuotaMath.WeekElapsed(account.WeeklyReset, now), "Cycle",
-            account.WeeklyReset is { } reset ? $"重置 {reset.LocalDateTime:MM/dd HH:mm}" : "周期未知");
+            account.WeeklyReset is { } reset ? $"重置 {reset.LocalDateTime:MM/dd HH:mm}" : "周期未知", "7d-time");
         stack.Children.Add(metrics);
         if (account.AdditionalWindows.Count > 0) AddAdditionalMetrics(stack, account, now);
     }
 
-    private static void AddAdditionalMetrics(StackPanel stack, AccountQuota account, DateTimeOffset now)
+    private void AddAdditionalMetrics(StackPanel stack, AccountQuota account, DateTimeOffset now)
     {
         var metrics = new Grid { Margin = new Thickness(32, 10, 0, 0) };
         var column = 0;
@@ -207,17 +215,17 @@ public sealed class AccountRow : Border
             var time = window.Reset is { } reset ? $"重置 {reset.LocalDateTime:MM/dd HH:mm} · {QuotaMath.Countdown(reset, now)}" : "重置时间未知";
             metrics.ColumnDefinitions.Add(new ColumnDefinition());
             AddMetric(metrics, column++, window.IsMonthly ? "月剩余" : window.Label + " 剩余",
-                window.Remaining, window.IsMonthly ? "Month" : "Five", time);
+                window.Remaining, window.IsMonthly ? "Month" : "Five", time, window.IsMonthly ? "m" : null);
         }
         if (WaterColumns.HasMonth(account))
         {
             if (!account.AdditionalWindows.Any(window => window.IsMonthly))
             {
                 metrics.ColumnDefinitions.Add(new ColumnDefinition());
-                AddMetric(metrics, column++, "月剩余", null, "Month", "月窗口未知");
+                AddMetric(metrics, column++, "月剩余", null, "Month", "月窗口未知", "m");
             }
             metrics.ColumnDefinitions.Add(new ColumnDefinition());
-            AddMetric(metrics, column, "月已过时间", ResetCycleProgress.MonthElapsed(account, now), "Cycle", "按月额度重置周期");
+            AddMetric(metrics, column, "月已过时间", ResetCycleProgress.MonthElapsed(account, now), "Cycle", "按月额度重置周期", "m-time");
         }
         stack.Children.Add(metrics);
     }
@@ -298,13 +306,15 @@ public sealed class AccountRow : Border
         actions.Children.Add(grip);
     }
 
-    private static void AddMetric(Grid grid, int column, string label, double? value, string color, string subtitle)
+    private void AddMetric(Grid grid, int column, string label, double? value, string color, string subtitle, string? key = null)
     {
         var stack = new StackPanel { Margin = new Thickness(0, 0, column == 2 ? 0 : 16, 0) };
         var heading = new Grid();
         heading.ColumnDefinitions.Add(new ColumnDefinition());
         heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         heading.Children.Add(new TextBlock { Text = label, FontSize = 13, Foreground = Resource("Muted") });
+        var excluded = key is not null && account.ExcludedMetrics.Contains(key);
+        if (excluded) color = "Muted";
         var amount = new TextBlock { Text = value is { } number ? $"{number:0}%" : "—",
             FontSize = 14, FontFamily = new FontFamily("Bahnschrift"), Foreground = Resource(color) };
         Grid.SetColumn(amount, 1);
@@ -312,8 +322,19 @@ public sealed class AccountRow : Border
         stack.Children.Add(heading);
         var bar = new ProgressBar { Value = value ?? 0, Foreground = Resource(color), Margin = new Thickness(0, 5, 0, 7) };
         AutomationProperties.SetName(bar, $"{label}：{(value is { } percent ? $"{percent:0}%" : "未知")}");
-        stack.Children.Add(bar);
-        stack.Children.Add(new TextBlock { Text = subtitle, FontSize = 12, Foreground = Resource("Muted"),
+        if (key is not null && toggleMetric is not null)
+        {
+            var action = excluded ? "重新计入汇总" : "从汇总排除";
+            var button = new Button { Content = bar, Tag = key, ToolTip = action,
+                Style = (Style)Application.Current.FindResource("QuotaMetricButton") };
+            bar.IsHitTestVisible = false;
+            AutomationProperties.SetName(button, $"{AutomationProperties.GetName(bar)}，{action}");
+            button.Click += (_, _) => toggleMetric(account, key);
+            metricButtons.TryAdd(key, button);
+            stack.Children.Add(button);
+        }
+        else stack.Children.Add(bar);
+        stack.Children.Add(new TextBlock { Text = excluded ? "不计入汇总" : subtitle, FontSize = 12, Foreground = Resource("Muted"),
             TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = subtitle });
         Grid.SetColumn(stack, column);
         grid.Children.Add(stack);

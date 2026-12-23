@@ -20,6 +20,7 @@ public partial class DetailWindow : Window
     internal event Action<AccountQuota, QuotaResetCredit>? ResetRequested;
     internal event Action<AccountQuota>? ClearCooldownRequested;
     internal event Action<AccountQuota, int>? EditPriorityRequested;
+    internal event Action<AccountQuota, string>? MetricToggleRequested;
     internal event Action<bool>? PrioritySortRequested;
     public event Action? RefreshRequested;
     public event Action? SettingsRequested;
@@ -111,6 +112,7 @@ public partial class DetailWindow : Window
     private void RenderRows()
     {
         var focused = Rows.Children.OfType<AccountRow>().FirstOrDefault(row => row.IsKeyboardFocusWithin)?.AccountId;
+        var focusedMetric = (Keyboard.FocusedElement as Button)?.Tag as string;
         Rows.Children.Clear();
         var visible = QuotaMath.Page(accounts, page);
         var prioritySort = PrioritySort.IsChecked == true;
@@ -121,12 +123,12 @@ public partial class DetailWindow : Window
         {
             var row = new AccountRow(visible[i], page * 10 + i + 1, now, cacheInterval, canRedeemResets ? ResetRequested : null,
                 canRedeemResets ? ClearCooldownRequested : null, canRedeemResets ? EditPriorityRequested : null,
-                prioritySort, visible[i].CpaPriority is { } priority && ties.Contains(priority));
+                prioritySort, visible[i].CpaPriority is { } priority && ties.Contains(priority), MetricToggleRequested);
             row.OrderRequested += destination => OrderRequested?.Invoke(row.AccountId, destination);
             row.SortingChanged += active => sorting = active;
             row.AccountCount = accounts.Count;
             Rows.Children.Add(row);
-            if (row.AccountId == focused) row.Focus();
+            if (row.AccountId == focused && !row.FocusMetric(focusedMetric)) row.Focus();
         }
         PageLabel.Text = $"{page + 1} / {Math.Max(1, (accounts.Count + 9) / 10)}";
         Previous.IsEnabled = page > 0;

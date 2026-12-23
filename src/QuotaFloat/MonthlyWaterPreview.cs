@@ -27,10 +27,43 @@ internal static class MonthlyWaterPreview
         details.Update([paid, free], true, false, false, null, false, now, mode: QuotaDisplayMode.Split);
         if (details.WaterLabel.Text != "90% / 40% / 75%") throw new InvalidOperationException("混合三栏摘要错误");
         Save((FrameworkElement)details.Content, Path.Combine(output, "preview-month-detail.png"), 600, 720);
+        var shown = free;
+        void Refresh() => details.Update([paid, shown], true, false, false, null, false, now, mode: QuotaDisplayMode.Split);
+        details.MetricToggleRequested += (account, key) =>
+        {
+            if (account.Id != free.Id) throw new InvalidOperationException("进度条绑定错账号");
+            shown = account with { ExcludedMetrics = account.ExcludedMetrics.Contains(key) ? [] : [key] };
+            Refresh();
+        };
+        Refresh();
+        void Click(string key) => details.Rows.Children.OfType<AccountRow>().Last().MetricButton(key)!
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click("m-time");
+        if (details.WaterLabel.Text != "90% / 40% / 75%" ||
+            ResetCycleProgress.Calculate([shown], now) is not null ||
+            ResetCycleProgress.MonthElapsed(shown, now) is not > 30)
+            throw new InvalidOperationException("排除月时间后应保留月剩余和原始时间进度");
+        var included = details.Rows.Children.OfType<AccountRow>().Last().MetricButton("m-time")!;
+        if (!Equals(included.ToolTip, "重新计入汇总")) throw new InvalidOperationException("已排除进度缺少恢复操作");
+        Save((FrameworkElement)details.Content, Path.Combine(output, "preview-excluded-metric.png"), 600, 720);
+        Click("m-time");
+        if (ResetCycleProgress.Calculate([shown], now) is null) throw new InvalidOperationException("再次点击应恢复时间汇总");
+        Click("m");
+        if (details.WaterLabel.Text != "90% / 40% / —%" || !details.CountLabel.Text.EndsWith("m 0"))
+            throw new InvalidOperationException("所有月剩余被排除后不能显示为 0%");
+        report.Add("通过：点击月时间进度独立排除并可恢复；排除月剩余后总值未知、有效数归零");
         details.Close();
         var peek = new AccountPeekWindow();
         peek.UpdateWater([paid, free], now, "演示", null);
         Save((FrameworkElement)peek.Content, Path.Combine(output, "preview-month-water-hover.png"), 304, 250);
+        var other = paid with { Id = "other", FiveHourRemaining = 30, WeeklyRemaining = 70, WeeklyReset = now.AddDays(6) };
+        var includedWater = new QuotaGauge { DisplayMode = QuotaDisplayMode.Split };
+        includedWater.Update([paid with { ExcludedMetrics = ["5h", "7d-time"] }, other], "演示", now, false, false);
+        var aggregate = includedWater.VisibleWaterColumns;
+        if (aggregate[0].Remaining != 30 || aggregate[0].AccountCount != 1 ||
+            aggregate[1].Remaining != 55 || aggregate[1].AccountCount != 2 ||
+            Math.Abs(ResetCycleProgress.Calculate([paid with { ExcludedMetrics = ["7d-time"] }, other], now)!.Value - 100.0 / 7) > 0.001)
+            throw new InvalidOperationException("只应排除指定窗口及对应贡献");
         peek.Close();
         report.Add("通过：仅月账号单栏m、混合5h/7d/m、过期未知及悬停/摘要独立百分比");
     }
