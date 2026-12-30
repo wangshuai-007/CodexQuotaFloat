@@ -82,6 +82,7 @@ public partial class MainWindow
 
     private void UpdateMenuPriority()
     {
+        if (DesktopTransitionPending) return;
         var active = menu.IsOpen || trayMenuOpen || foregroundWatcher?.IsMenuActive() == true;
         if (active == menuHasPriority) return;
         menuHasPriority = active;
@@ -96,7 +97,7 @@ public partial class MainWindow
 
     private void FollowClient()
     {
-        if (settingsOpen || dragging) return;
+        if (DesktopTransitionPending || settingsOpen || dragging) return;
         var target = settings.FollowCodex ? clientHandleReader() : IntPtr.Zero;
         var next = target ?? IntPtr.Zero;
         if (next != attachedClient)

@@ -20,7 +20,7 @@ public partial class MainWindow
 
     private void RevealPeek()
     {
-        if (menuHasPriority) return;
+        if (DesktopTransitionPending || menuHasPriority) return;
         hoverTimer.Stop();
         var selected = Gauge.Viewport.Selected;
         var id = selected >= 0 && selected < DisplayAccounts.Count ? DisplayAccounts[selected].Id : null;
@@ -52,11 +52,19 @@ public partial class MainWindow
 
     private void PositionPeek()
     {
-        var area = ScreenPlacement.WorkArea(this);
-        peek.Width = Math.Min(304, area.Width - 16);
-        peek.UpdateLayout();
-        NativePlacement.PlacePopup(this, peek, trafficPeek ? 238 : waterPeek ? 24 : Gauge.SelectedY);
+        if (DesktopTransitionPending || positioningPeek) return;
+        positioningPeek = true;
+        try
+        {
+            var area = ScreenPlacement.WorkArea(this);
+            peek.Width = Math.Min(304, area.Width - 16);
+            peek.UpdateLayout();
+            NativePlacement.PlacePopup(this, peek, trafficPeek ? 238 : waterPeek ? 24 : Gauge.SelectedY);
+        }
+        finally { positioningPeek = false; }
     }
+
+    private bool positioningPeek;
 
     private void PositionVisiblePanels()
     {

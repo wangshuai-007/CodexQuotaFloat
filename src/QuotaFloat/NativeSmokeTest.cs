@@ -19,6 +19,7 @@ public partial class MainWindow
         Check(Width == 48 && Height == 296 && Gauge.Width == 32, "窄浮窗尺寸48×296，水柱宽32", checks);
         Check(Icon is not null && details.Icon is not null && peek.Icon is not null, "三个窗口使用应用图标", checks);
         Check(traffic.Snapshot.Tokens > 0 && traffic.Snapshot.Requests == 18, "演示最近60秒流量已显示", checks);
+        await CheckDesktopRecoveryAsync(checks);
         foreach (var mode in Enum.GetValues<QuotaFloat.Core.QuotaDisplayMode>())
         {
             settings.QuotaDisplay = mode;

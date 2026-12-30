@@ -235,17 +235,25 @@ public partial class MainWindow : Window
         Top = point.Y;
     }
 
+    private bool positioningDetails;
+
     private void PositionDetails()
     {
-        var area = ScreenPlacement.WorkArea(this);
-        details.FitToWorkArea(area);
-        details.UpdateLayout();
-        NativePlacement.PlacePopup(this, details);
+        if (DesktopTransitionPending || positioningDetails) return;
+        positioningDetails = true;
+        try
+        {
+            var area = ScreenPlacement.WorkArea(this);
+            details.FitToWorkArea(area);
+            details.UpdateLayout();
+            NativePlacement.PlacePopup(this, details);
+        }
+        finally { positioningDetails = false; }
     }
 
     private void Expand(bool focus = false)
     {
-        if (dragging || settingsOpen || hiddenByClient) return;
+        if (DesktopTransitionPending || dragging || settingsOpen || hiddenByClient) return;
         hoverTimer.Stop();
         peek.Hide();
         UpdateViews();

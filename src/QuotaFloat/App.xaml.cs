@@ -34,6 +34,8 @@ public partial class App : Application
         }
         if (e.Args.Contains("--render-preview"))
         {
+            // 预览依次创建并关闭多个窗口，由预览任务统一退出。
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
             try
             {
                 var index = Array.IndexOf(e.Args, "--render-preview");
