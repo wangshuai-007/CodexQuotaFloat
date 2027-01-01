@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Windows;
+using System.Windows.Interop;
 
 namespace QuotaFloat;
 
@@ -18,6 +20,24 @@ internal static class CodexFollowPreview
         if (JsonSerializer.Deserialize<AppSettings>("{}")!.FollowCodex)
             throw new InvalidOperationException("旧设置不应自动开启跟随");
         report.Add("通过：旧设置默认关闭跟随，不突然隐藏独立浮窗");
+        var probe = new Window();
+        try
+        {
+            var handle = new WindowInteropHelper(probe).EnsureHandle();
+            var area = NativePlacement.WorkArea(handle);
+            var client = new Rect(area.Left, area.Top, Math.Min(600, area.Width), Math.Min(400, area.Height));
+            var size = new Size(48, 296);
+            var normal = ClientAttachment.ResolvePosition(handle, client, size, 1, new Point(50, 20));
+            var clipped = ClientAttachment.ResolvePosition(handle, client, size, 1, new Point(-7, 20));
+            var clippedArea = NativePlacement.IntersectingWorkArea(new Rect(area.Left - 7, area.Top + 20, size.Width, size.Height));
+            var fallback = ClientAttachment.ResolvePosition(handle, client, size, 1, new Point(100000, 100000));
+            if (normal != new Point(area.Left + 50, area.Top + 20) ||
+                clippedArea is not { } work || !work.Contains(new Rect(clipped.X, clipped.Y, size.Width, size.Height)) ||
+                !area.Contains(new Rect(fallback.X, fallback.Y, size.Width, size.Height)))
+                throw new InvalidOperationException("附着位置应保留有效偏移，部分及完全出屏均应回到工作区");
+            report.Add("通过：有效相对位置不变；左边缘只露出一截或完全出屏时回到工作区");
+        }
+        finally { probe.Close(); }
         foreach (var value in new[] { 0d, -120d })
         {
             var saved = new AppSettings { FollowOffsetX = value, FollowOffsetY = 80 };

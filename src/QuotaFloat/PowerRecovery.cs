@@ -49,6 +49,7 @@ public partial class MainWindow
 
     private void QueueDesktopRecovery(bool refresh)
     {
+        if (!DesktopTransitionPending) clientProbeGeneration++;
         refreshAfterTransition |= refresh;
         resumeTimer ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background,
             ResumeTick, Dispatcher);

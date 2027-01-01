@@ -11,7 +11,10 @@ public partial class MainWindow
     private readonly DispatcherTimer clientTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private bool hiddenByClient;
     private bool restorePinnedDetails;
-    private Func<IntPtr?> clientHandleReader = CodexClientWindows.FindClient;
+    private Func<IntPtr?>? clientHandleReader;
+    private Func<IntPtr?> discoverClient = CodexClientWindows.FindClient;
+    private bool clientProbePending;
+    private int clientProbeGeneration;
     private IntPtr attachedClient;
     private Func<IntPtr, bool>? coverageReader;
     private Func<IntPtr> foregroundReader = ClientAttachment.ForegroundWindow;
@@ -42,11 +45,12 @@ public partial class MainWindow
             if (settings.FollowCodex) ApplyFollowStartup(true, false);
             ConfigureClientFollow();
         };
-        Closed += (_, _) => { clientTimer.Stop(); StopForegroundWatcher(); };
+        Closed += (_, _) => { clientProbeGeneration++; clientTimer.Stop(); StopForegroundWatcher(); };
     }
 
     private void ConfigureClientFollow()
     {
+        clientProbeGeneration++;
         followMenu.IsChecked = settings.FollowCodex;
         if (settings.FollowCodex) clientTimer.Start();
         else clientTimer.Stop();
@@ -95,10 +99,28 @@ public partial class MainWindow
         details.Topmost = EffectiveTopmost;
     }
 
-    private void FollowClient()
+    private async void FollowClient()
     {
         if (DesktopTransitionPending || settingsOpen || dragging) return;
-        var target = settings.FollowCodex ? clientHandleReader() : IntPtr.Zero;
+        IntPtr? target;
+        if (!settings.FollowCodex) target = IntPtr.Zero;
+        else if (clientHandleReader is { } fixture) target = fixture();
+        else
+        {
+            // 前台切换和轮询共用一次探测；UI 不等待其他窗口处理消息。
+            if (clientProbePending) return;
+            var generation = clientProbeGeneration;
+            clientProbePending = true;
+            try { target = await Task.Run(discoverClient); }
+            finally { clientProbePending = false; }
+            if (generation != clientProbeGeneration || !settings.FollowCodex ||
+                DesktopTransitionPending || settingsOpen || dragging) return;
+        }
+        ApplyClientTarget(target);
+    }
+
+    private void ApplyClientTarget(IntPtr? target)
+    {
         var next = target ?? IntPtr.Zero;
         if (next != attachedClient)
         {

@@ -5,6 +5,40 @@ namespace QuotaFloat;
 
 public partial class MainWindow
 {
+    internal static async Task CheckBlockedClientProbeAsync(List<string> checks)
+    {
+        var options = new AppSettings { UseDemo = true, FollowCodex = true };
+        var window = new MainWindow(options, "", false);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        window.discoverClient = () =>
+        {
+            Interlocked.Increment(ref calls);
+            entered.TrySetResult();
+            return release.Task.Wait(TimeSpan.FromSeconds(3)) ? new IntPtr(1) : null;
+        };
+        try
+        {
+            window.FollowClient();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            window.FollowClient();
+            await window.Dispatcher.InvokeAsync(() =>
+            {
+                Check(window.clientProbePending && Volatile.Read(ref calls) == 1,
+                    "客户端探测阻塞时 UI 仍运行，且不会启动并发探测", checks);
+                options.FollowCodex = false;
+                window.ConfigureClientFollow();
+            });
+            release.SetResult();
+            for (var i = 0; i < 40 && window.clientProbePending; i++) await Task.Delay(50);
+            Check(!window.clientProbePending && window.attachedClient == IntPtr.Zero &&
+                !window.clientTimer.IsEnabled && Volatile.Read(ref calls) == 1,
+                "关闭跟随后丢弃迟到的窗口句柄", checks);
+        }
+        finally { release.TrySetResult(); window.Close(); }
+    }
+
     private async Task CheckCodexFollowAsync(List<string> checks)
     {
         var client = new Window { Title = "跟随测试客户端", Width = 180, Height = 100,
@@ -61,7 +95,7 @@ public partial class MainWindow
         finally
         {
             settings.FollowCodex = false; ConfigureClientFollow();
-            clientHandleReader = CodexClientWindows.FindClient;
+            clientHandleReader = null;
             client.Close(); second.Close();
         }
     }

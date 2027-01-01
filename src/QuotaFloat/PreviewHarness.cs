@@ -224,6 +224,7 @@ public static class PreviewHarness
         KeeperPreview.Run(output, report);
         await MainWindow.CheckFastTimerAsync(report);
         CodexFollowPreview.Run(report);
+        await MainWindow.CheckBlockedClientProbeAsync(report);
         using (var recovery = new QuotaSession(new AppSettings { UseDemo = true }, ""))
         {
             await recovery.RefreshAsync();

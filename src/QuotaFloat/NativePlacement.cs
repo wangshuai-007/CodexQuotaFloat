@@ -15,13 +15,24 @@ internal static class NativePlacement
         return rect.ToRect();
     }
 
-    internal static Rect WorkArea(Window window)
+    internal static Rect WorkArea(Window window) => WorkArea(new WindowInteropHelper(window).EnsureHandle());
+
+    internal static Rect WorkArea(IntPtr window) => MonitorWorkArea(MonitorFromWindow(window, 2));
+
+    private static Rect MonitorWorkArea(IntPtr monitor)
     {
-        var monitor = MonitorFromWindow(new WindowInteropHelper(window).EnsureHandle(), 2);
         var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
         if (!GetMonitorInfo(monitor, ref info))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "无法读取当前显示器工作区");
         return info.Work.ToRect();
+    }
+
+    internal static Rect? IntersectingWorkArea(Rect bounds)
+    {
+        var rect = new NativeRect { Left = (int)Math.Floor(bounds.Left), Top = (int)Math.Floor(bounds.Top),
+            Right = (int)Math.Ceiling(bounds.Right), Bottom = (int)Math.Ceiling(bounds.Bottom) };
+        var monitor = MonitorFromRect(ref rect, 0);
+        return monitor != IntPtr.Zero ? MonitorWorkArea(monitor) : null;
     }
 
     internal static double Scale(Window window) =>
@@ -85,6 +96,8 @@ internal static class NativePlacement
 
     [DllImport("user32.dll")]
     private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll")]
+    private static extern IntPtr MonitorFromRect(ref NativeRect rect, uint flags);
 
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

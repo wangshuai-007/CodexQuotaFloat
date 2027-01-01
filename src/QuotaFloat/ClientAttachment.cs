@@ -12,10 +12,8 @@ internal static class ClientAttachment
     {
         if (!GetWindowRect(client, out var bounds)) return false;
         var scale = Math.Max(96u, GetDpiForWindow(client)) / 96d;
-        var position = offset is { } relative
-            ? new Point(bounds.Left + relative.X * scale, bounds.Top + relative.Y * scale)
-            : new Point(bounds.Right - (floating.Width + 12) * scale,
-                bounds.Top + Math.Min(80 * scale, Math.Max(0, bounds.Bottom - bounds.Top - floating.Height * scale)));
+        var position = ResolvePosition(client, new Rect(bounds.Left, bounds.Top, bounds.Right - bounds.Left,
+            bounds.Bottom - bounds.Top), new Size(floating.Width, floating.Height), scale, offset);
         NativePlacement.Move(floating, position);
         var own = ownWindows.ToHashSet();
         // 重排Owner会连带降低详情窗口；交互期间仅跟随位置，离开本工具后恢复附着层级。
@@ -28,6 +26,21 @@ internal static class ClientAttachment
         if (!SetWindowPos(window, preceding, 0, 0, 0, 0, 0x0213) || !IsAbove(window, client))
             RecoverLayer(window, client, preceding);
         return true;
+    }
+
+    internal static Point ResolvePosition(IntPtr client, Rect bounds, Size floating, double scale, Point? offset)
+    {
+        var width = floating.Width * scale;
+        var height = floating.Height * scale;
+        var preferred = new Point(bounds.Right - width - 12 * scale,
+            bounds.Top + Math.Min(80 * scale, Math.Max(0, bounds.Height - height)));
+        var desired = offset is { } relative
+            ? new Point(bounds.Left + relative.X * scale, bounds.Top + relative.Y * scale) : preferred;
+        // 只露出一条边也需要修正；有效的跨屏位置不被拉回客户端所在屏幕。
+        if (NativePlacement.IntersectingWorkArea(new Rect(desired.X, desired.Y, width, height)) is { } area)
+            return ScreenPlacement.Clamp(area, width, height, desired.X, desired.Y);
+        // 完全出屏时回到客户端工作区，不改写拖动偏移。
+        return ScreenPlacement.Clamp(NativePlacement.WorkArea(client), width, height, preferred.X, preferred.Y);
     }
 
     internal static bool KeepInteractionLayer(bool interacting, IntPtr foreground, IntPtr client,

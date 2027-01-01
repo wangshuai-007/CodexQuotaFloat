@@ -14,13 +14,14 @@ internal static class CodexClientWindows
         var lookupFailed = false;
         var found = IntPtr.Zero;
         var foreground = GetForegroundWindow();
+        var text = new StringBuilder(256);
         var success = EnumWindows((handle, _) =>
         {
-            if (GetWindow(handle, 4) != IntPtr.Zero || GetWindowTextLength(handle) == 0) return true;
-            var name = new StringBuilder(256);
-            GetClassName(handle, name, name.Capacity);
-            if (!IsClientClass(name.ToString())) return true;
+            if (GetWindow(handle, 4) != IntPtr.Zero) return true;
             GetWindowThreadProcessId(handle, out var id);
+            if (id == 0 || id == (uint)Environment.ProcessId) return true;
+            GetClassName(handle, text, text.Capacity);
+            if (!IsClientClass(text.ToString())) return true;
             var matched = processes.GetValueOrDefault(id);
             if (!processes.ContainsKey(id))
             {
@@ -36,7 +37,8 @@ internal static class CodexClientWindows
                 catch (Win32Exception) { lookupFailed = true; matched = false; }
                 processes[id] = matched;
             }
-            if (matched && (found == IntPtr.Zero || found != foreground &&
+            // 对外部进程只读取系统缓存的标题，不发送同步窗口消息。
+            if (matched && GetWindowText(handle, text, text.Capacity) != 0 && (found == IntPtr.Zero || found != foreground &&
                 (handle == foreground || IsAvailable(found) != true && IsAvailable(handle) == true))) found = handle;
             return true;
         }, IntPtr.Zero);
@@ -70,7 +72,7 @@ internal static class CodexClientWindows
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetClassName(IntPtr handle, StringBuilder name, int capacity);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowTextLength(IntPtr handle);
+    private static extern int GetWindowText(IntPtr handle, StringBuilder title, int capacity);
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindow(IntPtr handle, uint command);
     [DllImport("user32.dll")]

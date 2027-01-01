@@ -9,7 +9,7 @@ public partial class MainWindow
     public async Task CheckRealClientAsync(string output)
     {
         Directory.CreateDirectory(output);
-        var found = CodexClientWindows.FindClient();
+        var found = await Task.Run(CodexClientWindows.FindClient);
         if (found is null || found == IntPtr.Zero) throw new InvalidOperationException("未识别到真实Codex桌面窗口");
         ShowActivated = false;
         Show();
